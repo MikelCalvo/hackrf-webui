@@ -18,7 +18,7 @@ import { TELEMETRY_REPORT_INTERVAL_MS } from "@/lib/signal-activity";
 import { adsbRuntime } from "@/server/adsb-runtime";
 import { persistCapturedActivity } from "@/server/activity-events";
 import { hackrfDeviceService } from "@/server/hackrf-device";
-import { parseHackrfInfoOutput } from "@/server/hackrf-info";
+import { hackrfProductLabel, parseHackrfInfoOutput } from "@/server/hackrf-info";
 import { terminateChildProcess } from "@/server/process-lifecycle";
 import { aisRuntime } from "@/server/ais-runtime";
 import { projectBinPath } from "@/server/project-paths";
@@ -235,7 +235,7 @@ function readHackrfIdentity(): {
   const output = `${info.stdout || ""}${info.stderr || ""}`;
   const parsed = parseHackrfInfoOutput(output);
   return {
-    label: parsed.board || "HackRF One",
+    label: hackrfProductLabel(parsed.board),
     serial: shortenSerial(parsed.serial || "") || null,
     firmware: parsed.firmware || null,
     hardware: parsed.hardware || null,
@@ -504,7 +504,7 @@ class HackRFService {
       binaryAvailable,
       ffmpegAvailable,
       binaryPath,
-      product: parsed.board || "HackRF One",
+      product: hackrfProductLabel(parsed.board),
       firmware: parsed.firmware || "",
       hardware: parsed.hardware || "",
       serial,

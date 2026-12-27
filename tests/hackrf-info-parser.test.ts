@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { parseHackrfInfoOutput } from "@/server/hackrf-info";
+import { hackrfProductLabel, parseHackrfInfoOutput } from "@/server/hackrf-info";
+
+test("hackrfProductLabel strips the numeric board ID prefix for display", () => {
+  assert.equal(hackrfProductLabel("2 (HackRF One)"), "HackRF One");
+  assert.equal(hackrfProductLabel("4 (HackRF One)"), "HackRF One");
+  assert.equal(hackrfProductLabel("5 (HackRF Pro)"), "HackRF Pro");
+  assert.equal(hackrfProductLabel("HackRF One"), "HackRF One");
+  assert.equal(hackrfProductLabel(""), "HackRF One");
+  assert.equal(hackrfProductLabel(undefined), "HackRF One");
+});
 
 test("parseHackrfInfoOutput preserves firmware values containing colons", () => {
   const parsed = parseHackrfInfoOutput(`
