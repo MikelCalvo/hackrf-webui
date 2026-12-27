@@ -94,7 +94,7 @@ What they do:
 - `--map-country-zoom` controls the overlay max zoom for that country
 - `--skip-maps` keeps AIS and ADS-B in live-tile mode
 - `--skip-adsb-runtime` keeps the existing ADS-B backend untouched or skips it entirely
-- `--reinstall-adsb-runtime` rebuilds the pinned local `dump1090-fa` backend
+- `--reinstall-adsb-runtime` forces a rebuild of the pinned local `dump1090-fa` backend; a normal start also rebuilds it if its installed revision does not match the requested pin
 - `HACKRF_WEBUI_SIMULATOR=1` enables a virtual HackRF for browser-audio module development without physical SDR hardware
 - `HACKRF_WEBUI_REPLAY=1` serves deterministic AIS / ADS-B map fixtures and history through the live APIs
 - `--reinstall-ai` rebuilds the local SIGINT AI runtime and Python packages

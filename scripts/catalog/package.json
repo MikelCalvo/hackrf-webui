@@ -12,8 +12,8 @@
     "build": "node ./build.mjs"
   },
   "dependencies": {
-    "adm-zip": "^0.6.0",
-    "dbffile": "^1.12.0",
+    "adm-zip": "^0.6.1",
+    "dbffile": "^1.16.0",
     "xlsx": "npm:@e965/xlsx@^0.20.3"
   }
 }

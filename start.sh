@@ -53,7 +53,7 @@ MAP_GLOBAL_MAX_ZOOM="${MAP_GLOBAL_MAX_ZOOM:-}"
 MAP_COUNTRY="${MAP_COUNTRY:-}"
 MAP_COUNTRY_MAX_ZOOM="${MAP_COUNTRY_MAX_ZOOM:-14}"
 DUMP1090_FA_REINSTALL="${DUMP1090_FA_REINSTALL:-0}"
-DUMP1090_FA_REF="${DUMP1090_FA_REF:-4f47d12a18db24238ab2d91c8637dae25937fd98}"
+DUMP1090_FA_REF="${DUMP1090_FA_REF:-}"
 CHECK_ONLY=0
 DRY_RUN="${DRY_RUN:-0}"
 NEXT_TELEMETRY_DISABLED="${NEXT_TELEMETRY_DISABLED:-1}"
@@ -377,6 +377,11 @@ adsb_decoder_ready() {
   [[ -x "$(adsb_decoder_binary_path)" ]]
 }
 
+adsb_decoder_install_needed() {
+  [[ "$DUMP1090_FA_REINSTALL" == "1" ]] ||
+    ! DUMP1090_FA_REF="$DUMP1090_FA_REF" node "$ROOT_DIR/scripts/install-dump1090-fa.mjs" --check-installed
+}
+
 prod_bundle_ready() {
   [[ -f "$ROOT_DIR/.next/BUILD_ID" ]]
 }
@@ -557,7 +562,7 @@ needs_system_deps() {
       ! node_ok
       return
     fi
-    if [[ "${DUMP1090_FA_REINSTALL:-0}" != "1" && -x "$(adsb_decoder_binary_path)" ]]; then
+    if ! adsb_decoder_install_needed; then
       ! node_ok
       return
     fi
@@ -813,7 +818,7 @@ verify_runtime() {
   node_ok || fail "Node.js ${MIN_NODE_MAJOR}+ and npm ${MIN_NPM_MAJOR}+ are required."
 
   if simulator_enabled; then
-    if [[ "$SKIP_ADSB_RUNTIME" != "1" && ( "${DUMP1090_FA_REINSTALL:-0}" == "1" || ! -x "$(adsb_decoder_binary_path)" ) ]]; then
+    if [[ "$SKIP_ADSB_RUNTIME" != "1" ]] && adsb_decoder_install_needed; then
       have cc || fail "A C compiler (cc) is required to build the ADS-B backend. Use --skip-adsb-runtime for simulator-only development."
       have pkg-config || fail "pkg-config is required to build the ADS-B backend. Use --skip-adsb-runtime for simulator-only development."
       ncurses_build_ok || fail "ncurses development headers are required to build the ADS-B backend. Use --skip-adsb-runtime for simulator-only development."
@@ -1197,7 +1202,7 @@ print_status_report() {
     issues=1
   fi
   if simulator_enabled; then
-    if [[ "$SKIP_ADSB_RUNTIME" != "1" && ( "${DUMP1090_FA_REINSTALL:-0}" == "1" || ! -x "$(adsb_decoder_binary_path)" ) ]]; then
+    if [[ "$SKIP_ADSB_RUNTIME" != "1" ]] && adsb_decoder_install_needed; then
       have cc || issues=1
       have pkg-config || issues=1
       ncurses_build_ok || issues=1
@@ -1293,7 +1298,7 @@ install_adsb_runtime() {
     return
   fi
 
-  if adsb_decoder_ready && [[ "$DUMP1090_FA_REINSTALL" != "1" ]]; then
+  if ! adsb_decoder_install_needed; then
     log "ADS-B backend already present."
     return
   fi

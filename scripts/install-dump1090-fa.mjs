@@ -1,10 +1,13 @@
 import {
+  accessSync,
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -20,7 +23,8 @@ const OUTPUT_PATH = join(BIN_DIR, "dump1090-fa");
 const LICENSE_OUTPUT_PATH = join(BIN_DIR, "dump1090-fa.COPYING");
 const MANIFEST_PATH = join(CACHE_DIR, "manifest.json");
 
-const DEFAULT_REF = "4f47d12a18db24238ab2d91c8637dae25937fd98";
+// FlightAware dump1090 v11.1
+const DEFAULT_REF = "0339a57b89cd6e61856cbb13ae342c31ae7be5ac";
 const REF = process.env.DUMP1090_FA_REF?.trim() || DEFAULT_REF;
 const EXPECTED_TARBALL_SHA256 = process.env.DUMP1090_FA_SHA256?.trim().toLowerCase() || "";
 const ALLOW_UNPINNED_REF = process.env.DUMP1090_FA_ALLOW_UNPINNED_REF === "1";
@@ -112,16 +116,28 @@ async function downloadTarball(url, outputPath) {
   return digest;
 }
 
+function installedRevisionMatches() {
+  const existing = readManifest();
+  if (existing?.ref !== REF || existing.outputPath !== OUTPUT_PATH) {
+    return false;
+  }
+  try {
+    accessSync(OUTPUT_PATH, constants.X_OK);
+    return statSync(OUTPUT_PATH).isFile();
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   assertPinnedRef();
 
-  const existing = readManifest();
-  if (
-    !REINSTALL
-    && existing?.ref === REF
-    && existing.outputPath === OUTPUT_PATH
-    && existsSync(OUTPUT_PATH)
-  ) {
+  if (process.argv[2] === "--check-installed") {
+    process.exitCode = installedRevisionMatches() ? 0 : 1;
+    return;
+  }
+
+  if (!REINSTALL && installedRevisionMatches()) {
     log(`dump1090-fa already installed at ${OUTPUT_PATH}.`);
     return;
   }

@@ -13,13 +13,10 @@ test("SIGINT Audio v2 uses Silero VAD plus faster-whisper and removes YAMNet", (
 });
 
 test("SIGINT Audio v2 uses pinned compact CPU dependencies", () => {
-  assert.match(requirements, /^faster-whisper==1\.2\.1\s+\\$/m);
-  assert.match(requirements, /^ctranslate2==4\.8\.1\s+\\$/m);
-  assert.match(requirements, /^av==18\.0\.0\s+\\$/m);
-  assert.match(requirements, /^onnxruntime==1\.28\.0\s+\\$/m);
-  assert.match(requirements, /^numpy==2\.4\.3\s+\\$/m);
+  for (const pkg of ["faster-whisper", "ctranslate2", "av", "onnxruntime", "numpy"]) {
+    assert.match(requirements, new RegExp(`^${pkg}==\\d+\\.\\d+\\.\\d+(?:\\s*;[^\\n]*?)?\\s+\\\\\\r?\\n\\s+--hash=sha256:[a-f0-9]{64}\\b`, "m"));
+  }
   assert.doesNotMatch(requirements, /torch|cuda|tensorflow|ai-edge-litert/i);
-  assert.match(requirements, /--hash=sha256:/);
 });
 
 test("SIGINT Audio v2 defaults to compact multilingual base CPU int8 inference", () => {

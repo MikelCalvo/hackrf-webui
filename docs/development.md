@@ -55,7 +55,16 @@ npm --prefix ./scripts/catalog ci
 npm --prefix ./scripts/catalog audit --json
 ```
 
-The root package also carries audit overrides for transitive dependencies that need a safe version forced while upstream packages catch up.
+The root package also carries audit overrides for transitive dependencies that need a safe version forced while upstream packages catch up. Keep TypeScript and ESLint within the peer ranges declared by `eslint-config-next` and its plugins. Match `@types/node` to Node.js 24.
+
+To refresh the local audio analyzer's Python 3.13 lockfile:
+
+```bash
+uv pip compile --upgrade --generate-hashes --universal --python-version 3.13 \
+  --only-binary=:all: scripts/ai/requirements.in -o scripts/ai/requirements.txt
+```
+
+Validate the lockfile with `uv pip sync --require-hashes` in a fresh Python 3.13 environment.
 
 ## Native receivers
 
