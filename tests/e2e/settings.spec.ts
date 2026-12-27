@@ -87,6 +87,51 @@ test.describe("Persistent Settings", () => {
     expect(settings.snapshot.values.ai.modules).toEqual(["pmr", "airband"]);
   });
 
+  test("hotwords can be typed and are saved only on submit", async ({ page, request }) => {
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "AI & Analysis", exact: false }).click();
+    const hotwords = page.getByRole("textbox", { name: "AI hotwords" });
+    await expect(hotwords).toHaveValue("");
+
+    const updates: Array<unknown> = [];
+    page.on("request", (outgoing) => {
+      if (outgoing.method() === "PATCH" && new URL(outgoing.url()).pathname === "/api/settings") {
+        updates.push(outgoing.postDataJSON());
+      }
+    });
+    await hotwords.pressSequentially("mayday, coast guard", { delay: 20 });
+    await expect(hotwords).toHaveValue("mayday, coast guard");
+    expect(updates).toEqual([]);
+    expect((await (await request.get("/api/settings")).json()).snapshot.values.ai.hotwords).toBe("");
+
+    await page.getByRole("button", { name: "Save hotwords" }).click();
+    await expect(page.getByText("Saved on this receiver")).toBeVisible();
+    expect(updates).toEqual([{ ai: { hotwords: "mayday, coast guard" } }]);
+    await page.reload();
+    await page.getByRole("button", { name: "AI & Analysis", exact: false }).click();
+    await expect(hotwords).toHaveValue("mayday, coast guard");
+    const save = page.getByRole("button", { name: "Save hotwords" });
+    await expect(save).toBeDisabled();
+    await hotwords.clear();
+    await page.route("**/api/settings", async (route) => {
+      if (route.request().method() === "PATCH") {
+        await route.fulfill({ status: 503, json: { message: "Settings temporarily unavailable." } });
+      } else {
+        await route.fallback();
+      }
+    });
+    await save.click();
+    await expect(page.getByText("Settings temporarily unavailable.")).toBeVisible();
+    await expect(hotwords).toHaveValue("");
+    await expect(save).toBeEnabled();
+    expect((await (await request.get("/api/settings")).json()).snapshot.values.ai.hotwords).toBe("mayday, coast guard");
+
+    await page.unroute("**/api/settings");
+    await hotwords.press("Enter");
+    await expect(page.getByText("Saved on this receiver")).toBeVisible();
+    expect((await (await request.get("/api/settings")).json()).snapshot.values.ai.hotwords).toBe("");
+  });
+
   test("Settings is never restored as the operational startup module", async ({ page }) => {
     await page.goto("/settings");
     await page.goto("/");

@@ -80,6 +80,7 @@ export function SettingsModule({ onSettingsChanged }: { onSettingsChanged: (sett
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [savedMessage, setSavedMessage] = useState("");
+  const [hotwordsDraft, setHotwordsDraft] = useState<string | null>(null);
 
   const load = useCallback(async (refreshRuntime = false) => {
     setBusy(true);
@@ -97,7 +98,7 @@ export function SettingsModule({ onSettingsChanged }: { onSettingsChanged: (sett
 
   useEffect(() => { void load(); }, [load]);
 
-  async function save(patch: AppSettingsPatch): Promise<void> {
+  async function save(patch: AppSettingsPatch): Promise<boolean> {
     setBusy(true);
     setError("");
     setSavedMessage("");
@@ -113,8 +114,10 @@ export function SettingsModule({ onSettingsChanged }: { onSettingsChanged: (sett
       setData(payload);
       onSettingsChanged(payload.snapshot.values);
       setSavedMessage("Saved on this receiver");
+      return true;
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Could not save settings.");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -142,6 +145,9 @@ export function SettingsModule({ onSettingsChanged }: { onSettingsChanged: (sett
 
   const values = data?.snapshot.values;
   const analysis = data?.analysis;
+  const savedHotwords = values?.ai.hotwords ?? "";
+  const hotwords = hotwordsDraft ?? savedHotwords;
+  const canSaveHotwords = !busy && !analysis?.lockedByRuntime && hotwords.trim() !== savedHotwords;
   const visibleSet = useMemo(() => new Set(values?.sidebar.visibleModules ?? []), [values?.sidebar.visibleModules]);
 
   function toggleVisibleModule(moduleId: AppModuleId): void {
@@ -203,7 +209,17 @@ export function SettingsModule({ onSettingsChanged }: { onSettingsChanged: (sett
           {activeSection === "ai" && values && analysis ? <div className="overflow-hidden rounded-2xl border border-white/8 bg-black/15">
             <SettingRow title="Enable local AI analysis" detail={analysis.lockedByRuntime ? analysis.runtimePolicyReason ?? "Disabled by runtime policy." : "LIVE. When disabled, new jobs are not queued and queued jobs are not claimed. A job already running is allowed to finish."} badge="LIVE"><Toggle checked={analysis.lockedByRuntime ? false : values.ai.enabled} disabled={busy || analysis.lockedByRuntime} label="Enable local AI analysis" onChange={(checked) => updateAi("enabled", checked)} /></SettingRow>
             <SettingRow title="CPU threads" detail="Applied to the next analysis job. This never restarts an RF session." badge="NEXT JOB"><input aria-label="AI CPU threads" className={`${CLS_INPUT} w-24`} disabled={busy || analysis.lockedByRuntime} max={8} min={1} type="number" value={values.ai.cpuThreads} onChange={(event) => updateAi("cpuThreads", Number(event.target.value))} /></SettingRow>
-            <SettingRow title="Hotwords" detail="Optional receiver-specific vocabulary for the next transcription job. No model or network download is triggered." badge="NEXT JOB"><input aria-label="AI hotwords" className={`${CLS_INPUT} w-72`} disabled={busy || analysis.lockedByRuntime} maxLength={1000} placeholder="mayday, coast guard" value={values.ai.hotwords} onChange={(event) => updateAi("hotwords", event.target.value)} /></SettingRow>
+            <SettingRow title="Hotwords" detail="Optional receiver-specific vocabulary for the next transcription job. No model or network download is triggered." badge="NEXT JOB">
+              <form className="flex max-w-72 flex-wrap items-center gap-2" onSubmit={async (event) => {
+                event.preventDefault();
+                if (canSaveHotwords && await save({ ai: { hotwords: hotwords.trim() } })) {
+                  setHotwordsDraft(null);
+                }
+              }}>
+                <input aria-label="AI hotwords" className={`${CLS_INPUT} w-72`} disabled={busy || analysis.lockedByRuntime} maxLength={1000} placeholder="mayday, coast guard" value={hotwords} onChange={(event) => setHotwordsDraft(event.target.value)} />
+                <button className={CLS_BTN_PRIMARY} disabled={!canSaveHotwords} type="submit">Save hotwords</button>
+              </form>
+            </SettingRow>
             <div className="border-b border-white/[0.06] p-5">
               <h3 className="text-sm font-semibold">Analysis modules</h3>
               <p className="mt-1 text-xs leading-5 text-[var(--muted)]">Choose which speech-oriented capture modules can create local AI jobs. MORSE is intentionally excluded.</p>
