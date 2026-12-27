@@ -1,3 +1,4 @@
+import { parseFrequencyMhz } from "@/lib/frequency-input";
 import type {
   CatalogCity,
   CatalogCountry,
@@ -239,7 +240,10 @@ export function buildCustomStation(
   draft: CustomStationDraft,
   catalog?: CatalogLookupData,
 ): FmStation {
-  const freqMhz = Number.parseFloat(draft.freqMhz);
+  const freqMhz = parseFrequencyMhz(draft.freqMhz);
+  if (!Number.isFinite(freqMhz) || freqMhz < 64 || freqMhz > 108) {
+    throw new RangeError("Invalid FM frequency.");
+  }
   const safeName = draft.name.trim() || `Custom FM ${freqMhz.toFixed(1)}`;
   const countryName = draft.country.trim() || "Custom";
   const cityName = draft.city.trim() || "Local";

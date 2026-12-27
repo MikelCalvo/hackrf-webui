@@ -1,3 +1,4 @@
+import { parseFrequencyMhz } from "@/lib/frequency-input";
 import type { CreateFmSessionRequest, RadioSessionFmStation, UpdateFmSessionRequest } from "@/lib/radio-session";
 import { radioSupervisor } from "@/server/radio/supervisor";
 import { authorizeApiRequest } from "@/server/api/auth";
@@ -20,7 +21,7 @@ function badRequest(message: string, status = 400): Response {
 }
 
 function parseStation(searchParams: URLSearchParams): RadioSessionFmStation | null {
-  const freqMhz = Number.parseFloat(searchParams.get("freqMHz") || "");
+  const freqMhz = parseFrequencyMhz(searchParams.get("freqMHz") || "");
   const name = (searchParams.get("label") || "FM").trim();
   const id =
     (searchParams.get("stationId") || "").trim()

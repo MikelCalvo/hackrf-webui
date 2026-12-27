@@ -1,5 +1,7 @@
 "use client";
 
+import { parseFrequencyMhz } from "@/lib/frequency-input";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ActivityCaptureActions, ConfirmDialog } from "@/components/module-ui";
@@ -726,7 +728,7 @@ export function MaritimeModule({
   }
 
   function saveManualPreset(): void {
-    const parsedFreq = Number.parseFloat(config.manualFreqMhz);
+    const parsedFreq = parseFrequencyMhz(config.manualFreqMhz);
     if (!inMaritimeRange(parsedFreq)) {
       setStreamError("Use a frequency between 156.000 and 162.550 MHz.");
       return;
@@ -760,7 +762,7 @@ export function MaritimeModule({
   }
 
   async function tuneManual(): Promise<void> {
-    const parsedFreq = Number.parseFloat(config.manualFreqMhz);
+    const parsedFreq = parseFrequencyMhz(config.manualFreqMhz);
     if (!inMaritimeRange(parsedFreq)) {
       setStreamError("Use a frequency between 156.000 and 162.550 MHz.");
       return;
@@ -784,7 +786,7 @@ export function MaritimeModule({
   }
 
   async function stepTune(deltaMhz: number): Promise<void> {
-    const baseFreq = selectedChannel?.freqMhz ?? Number.parseFloat(config.manualFreqMhz);
+    const baseFreq = selectedChannel?.freqMhz ?? parseFrequencyMhz(config.manualFreqMhz);
     if (!Number.isFinite(baseFreq)) {
       return;
     }

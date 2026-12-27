@@ -1,5 +1,7 @@
 "use client";
 
+import { parseFrequencyMhz } from "@/lib/frequency-input";
+
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
@@ -488,6 +490,8 @@ function matchesStationSearch(station: FmStation, query: string): boolean {
   if (!query) {
     return true;
   }
+
+  if (parseFrequencyMhz(query.replace(/\s*mhz$/i, "")) === station.freqMhz) return true;
 
   return [
     station.name,
@@ -1516,7 +1520,7 @@ export function Dashboard({
 
   function handleAddPreset(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    const freq = Number.parseFloat(draft.freqMhz);
+    const freq = parseFrequencyMhz(draft.freqMhz);
     if (!Number.isFinite(freq) || freq < 64 || freq > 108) {
       setStreamError("Frequency must be between 64 and 108 MHz.");
       return;
@@ -1534,7 +1538,7 @@ export function Dashboard({
   }
 
   async function tuneDraft(): Promise<void> {
-    const freq = Number.parseFloat(draft.freqMhz);
+    const freq = parseFrequencyMhz(draft.freqMhz);
     if (!Number.isFinite(freq) || freq < 64 || freq > 108) {
       setStreamError("Frequency must be between 64 and 108 MHz.");
       return;
@@ -2037,7 +2041,7 @@ export function Dashboard({
                     aria-label="Search loaded stations"
                     className={CLS_INPUT}
                     placeholder={
-                      activeCountry === "all" ? "Select a country first..." : "Search loaded stations..."
+                      activeCountry === "all" ? "Select a country first..." : "Name or frequency…"
                     }
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
@@ -2137,6 +2141,8 @@ export function Dashboard({
                   />
                   <input
                     className={CLS_INPUT}
+                    aria-label="FM preset frequency"
+                    inputMode="decimal"
                     placeholder="Freq MHz (e.g. 99.5)"
                     value={draft.freqMhz}
                     onChange={(event) =>
