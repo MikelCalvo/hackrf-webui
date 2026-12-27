@@ -485,6 +485,9 @@ export async function syncLeafletBasemap({
           attribution: source.attribution,
           bounds: source.bounds ? buildBoundsPairs(source.bounds) : undefined,
           noWrap: true,
+          // The app sends Referrer-Policy: no-referrer globally, but the public OSM tile
+          // servers block requests without a Referer. Send only the origin for tiles.
+          referrerPolicy: "strict-origin-when-cross-origin",
         }),
       );
     }
