@@ -737,6 +737,9 @@ export function LocationModal({
   return (
     <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm">
       <div
+        aria-labelledby="location-modal-title"
+        aria-modal="true"
+        role="dialog"
         className="flex h-[min(52rem,calc(100vh-2rem))] w-[min(82rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#080f1c] shadow-[0_32px_80px_rgba(0,0,0,0.6)]"
         style={{
           boxShadow: "0 32px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(87,215,255,0.06)",
@@ -748,7 +751,7 @@ export function LocationModal({
               <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-[var(--accent)]">
                 Global location
               </p>
-              <h2 className="mt-2 text-2xl font-semibold text-[var(--foreground)]">
+              <h2 className="mt-2 text-2xl font-semibold text-[var(--foreground)]" id="location-modal-title">
                 Configure operating location
               </h2>
               <p className="mt-1.5 max-w-2xl text-sm leading-6 text-[var(--muted)]">
@@ -834,6 +837,7 @@ export function LocationModal({
                     {buildCatalogScopeCaption(draft.catalogScope)}
                   </p>
                   <input
+                    aria-label={selectedCountry ? "Search city" : "Search catalog scope"}
                     autoFocus
                     className={cx(CLS_INPUT, "mt-3")}
                     placeholder={selectedCountry ? "Search city..." : "Country, code, or region..."}
@@ -1147,6 +1151,7 @@ export function LocationModal({
                             Choose the country or city centroid that should be used whenever GPSD has no fix.
                           </p>
                           <input
+                            aria-label={selectedCountry ? "Search fallback city" : "Search fallback catalog scope"}
                             className={cx(CLS_INPUT, "mt-3")}
                             placeholder={selectedCountry ? "Search city..." : "Country, code, or region..."}
                             value={search}
