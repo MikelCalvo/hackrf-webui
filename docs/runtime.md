@@ -43,8 +43,11 @@ Module routes:
 - `/maritime`
 - `/ais`
 - `/adsb`
+- `/morse`
 
-The root route `/` redirects to the last module used in the browser when available, and otherwise falls back to `/fm`.
+`/settings` controls startup, sidebar and local AI preferences. `/runtime` shows redacted diagnostics.
+
+The root route `/` restores the last operational module if enabled and available. Otherwise it opens the default module chosen in Settings, or `/fm` if none is set.
 
 If the default port is busy and you did not explicitly force a port, the script automatically falls forward to the next free one it can find.
 

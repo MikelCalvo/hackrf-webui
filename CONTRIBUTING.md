@@ -16,6 +16,7 @@ Open `http://localhost:3000` for development.
 Run the full local gate before sending changes:
 
 ```bash
+npm --prefix ./scripts/catalog ci
 npm run check
 npm run build
 npm run check:bundle
@@ -32,7 +33,8 @@ npm run test:e2e
 - shell/Python syntax checks
 - root and catalog package audits
 - package dry-run checks for generated runtime artifacts
-- Playwright simulator/replay E2E smoke coverage (`npm run test:e2e`) for browser audio, map feeds, release routes and diagnostics
+
+Run `npm run test:e2e` separately for Playwright simulator/replay coverage of browser audio, map feeds, release routes and diagnostics. See the [development guide](docs/development.md#verification) for the browser install and authenticated checks.
 
 `npm run build` still matters because it compiles the native HackRF receiver and creates Next.js route/bundle diagnostics used by `npm run check:bundle`.
 

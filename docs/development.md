@@ -31,6 +31,7 @@ Before sending changes, run the normal project checks:
 
 ```bash
 npm ci
+npm --prefix ./scripts/catalog ci
 npm run check
 npm run build
 npm run check:bundle

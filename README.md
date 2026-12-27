@@ -51,6 +51,9 @@ The local AI pass classifies saved audio as speech, noise, music or unknown, add
 | `MARITIME` | Marine VHF voice listening with global/regional starter packs and smart local scanning. |
 | `AIS` | Native dual-channel HackRF decoding, vessel map, trails and persisted local history. |
 | `ADS-B` | Managed `dump1090-fa` backend, aircraft map, receiver telemetry and persisted local history. |
+| `MORSE` | CW listening and decoding, with scan presets and evidence available in SIGINT. |
+
+Use `/settings` in the app to choose startup and sidebar preferences or configure local AI analysis. The `/runtime` panel shows redacted diagnostics.
 
 ## Quick Start
 
@@ -66,7 +69,7 @@ Default address:
 http://127.0.0.1:3000
 ```
 
-The root route opens the last module used in the browser, or falls back to `/fm`.
+By default `/` restores the last operational module. If there is none, or restore is disabled, it opens the default chosen in Settings. If no default is set, it opens `/fm`.
 
 ### Useful commands
 
