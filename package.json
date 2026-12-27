@@ -45,10 +45,10 @@
     "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.2",
     "leaflet": "^1.9.4",
-    "next": "16.3.0",
+    "next": "16.5.3",
     "protomaps-leaflet": "^5.1.0",
-    "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
@@ -59,7 +59,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "eslint": "^9.39.5",
-    "eslint-config-next": "16.3.0",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.23.12",
     "typescript": "^6.0.3"
