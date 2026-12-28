@@ -24,7 +24,7 @@ import { terminateChildProcess } from "@/server/process-lifecycle";
 import { aisRuntime } from "@/server/ais-runtime";
 import { projectBinPath } from "@/server/project-paths";
 import { getSimulatedUsbFixture, readUsbLink, type UsbLinkObservation } from "@/server/usb-link";
-import { USB_TEST_SAMPLE_RATE, usbExecutablePath } from "@/server/usb-performance";
+import { USB_TEST_SAMPLE_RATE, usbExecutablePath, usbTestReadiness } from "@/server/usb-performance";
 import { parseSpectrumFrameLine } from "@/server/spectrum-telemetry";
 import { capturePrefixForSession } from "@/server/storage";
 import {
@@ -183,19 +183,30 @@ const AUDIO_SAMPLE_RATE_HZ = 2_000_000;
 type HackrfInfo = { info: Record<string, string>; cliAvailable: boolean; at: number; identity: string | null };
 let infoCache: HackrfInfo | null = null;
 
-function getHackrfInfo(observation: UsbLinkObservation, allowProbe: boolean): HackrfInfo | null {
+function readHackrfInfoSnapshot(observation: UsbLinkObservation, allowProbe: boolean): {
+  observation: UsbLinkObservation;
+  info: HackrfInfo | null;
+} {
   if (infoCache?.identity !== observation.identity || observation.link.state === "disconnected") infoCache = null;
   if (observation.identity && (!infoCache || Date.now() - infoCache.at >= HACKRF_INFO_CACHE_MS) && allowProbe) {
     const result = spawnSync("hackrf_info", [], {
       encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 800, killSignal: "SIGKILL", maxBuffer: 32_768,
     });
-    const parsed = result.status === 0 ? parseHackrfInfoOutput(result.stdout ?? "") : {};
     const after = readUsbLink();
-    // Never attribute stale firmware to a removed/replaced device.
-    if (after.identity !== observation.identity || after.link.state === "disconnected") return null;
-    infoCache = { info: parsed, cliAvailable: (result.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT", at: Date.now(), identity: observation.identity };
+    // Publish the revalidated link, but never attach metadata to a different generation.
+    if (after.identity !== observation.identity || after.link.state === "disconnected") {
+      infoCache = null;
+    } else {
+      const parsed = result.status === 0 ? parseHackrfInfoOutput(result.stdout ?? "") : {};
+      infoCache = { info: parsed, cliAvailable: (result.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT", at: Date.now(), identity: observation.identity };
+    }
+    return { observation: after, info: infoCache };
   }
-  return infoCache;
+  return { observation, info: infoCache };
+}
+
+function getHackrfInfo(observation: UsbLinkObservation, allowProbe: boolean): HackrfInfo | null {
+  return readHackrfInfoSnapshot(observation, allowProbe).info;
 }
 
 function captureDeviceIdentity(observation: UsbLinkObservation, info: HackrfInfo | null) {
@@ -380,28 +391,31 @@ class HackRFService {
     const adsbActive = owner === "adsb" || adsbStatus?.state === "running" || adsbStatus?.state === "starting";
     const busy = !!(owner || activeStream || aisActive || adsbActive);
     const fixture = simulator ? getSimulatedUsbFixture() : undefined;
-    const usb = !simulator || fixture ? readUsbLink(fixture) : { link: { state: "unknown" as const, speedMbps: null }, identity: null };
-    const sampleRateHz = simulator || usb.link.state === "disconnected" ? null
+    const observed = !simulator || fixture ? readUsbLink(fixture) : null;
+    const binaryAvailable = simulator || cachedBinaryAvailable();
+    const ffmpegAvailable = simulator || cachedFfmpegAvailable();
+    const { observation, info } = !simulator && observed
+      ? readHackrfInfoSnapshot(observed, allowIdleProbe && !busy)
+      : { observation: observed, info: null };
+    const link = observation?.link ?? { state: "unknown" as const, speedMbps: null };
+    const sampleRateHz = simulator || link.state === "disconnected" ? null
       : owner === "usb-test" ? USB_TEST_SAMPLE_RATE
         : activeStream ? AUDIO_SAMPLE_RATE_HZ : aisActive ? aisStatus?.sampleRate ?? null : adsbActive ? adsbStatus?.sampleRate ?? null : null;
-    const canTest = (simulator && !fixture)
-      || Boolean(usb.identity && usb.link.speedMbps !== null && (simulator || usbExecutablePath("hackrf_transfer")));
+    const refusal = busy ? null : usbTestReadiness(observation, simulator).refusal;
     const usbLink: UsbLinkStatus = {
-      ...usb.link,
+      ...link,
       source: simulator ? "simulator" : "usb",
       sampleRateHz,
       nominalBytesPerSecond: sampleRateHz === null ? null : sampleRateHz * 2,
       testAvailability: owner === "usb-test" ? "running" : busy ? "busy"
-        : canTest ? "available" : "unavailable",
+        : refusal ? "unavailable" : "available",
+      ...(refusal === "insufficient-bandwidth" ? { testUnavailableReason: refusal } : {}),
     };
     if (simulator) {
       const status = createSimulatedHardwareStatus(binaryPath, activeStream);
-      return { ...status, usbLink, ...(usb.link.state === "disconnected" ? { state: "disconnected", message: "Simulated USB device disconnected." } : {}) };
+      return { ...status, usbLink, ...(link.state === "disconnected" ? { state: "disconnected", message: "Simulated USB device disconnected." } : {}) };
     }
 
-    const binaryAvailable = cachedBinaryAvailable();
-    const ffmpegAvailable = cachedFfmpegAvailable();
-    const info = getHackrfInfo(usb, allowIdleProbe && !busy);
     const cliAvailable = info?.cliAvailable ?? Boolean(usbExecutablePath("hackrf_info"));
     const parsed = info?.info;
     let state: HardwareStatus["state"];
@@ -412,13 +426,13 @@ class HackRFService {
     } else if (!ffmpegAvailable) {
       state = "ffmpeg-missing";
       message = "ffmpeg is not available on this system.";
-    } else if (usb.link.state === "disconnected") {
+    } else if (link.state === "disconnected") {
       state = "disconnected";
       message = "HackRF not found. Connect the device over USB and try again.";
     } else if (!cliAvailable) {
       state = "cli-missing";
       message = "hackrf_info or the HackRF runtime is missing.";
-    } else if (usb.identity || activeStream || aisActive || adsbActive || parsed?.board) {
+    } else if (observation?.identity || activeStream || aisActive || adsbActive || parsed?.board) {
       state = "connected";
       message = owner === "usb-test" ? "HackRF reserved for a USB throughput test."
         : activeStream ? "HackRF is receiving."
@@ -430,7 +444,7 @@ class HackRFService {
     }
     return {
       state, message, cliAvailable, binaryAvailable, ffmpegAvailable, binaryPath, activeStream, usbLink,
-      product: hackrfProductLabel(parsed?.board) || (usb.identity ? "HackRF One" : ""),
+      product: hackrfProductLabel(parsed?.board) || (observation?.identity ? "HackRF One" : ""),
       firmware: parsed?.firmware ?? "", hardware: parsed?.hardware ?? "", serial: parsed?.serial ? "[redacted]" : "",
     };
   }

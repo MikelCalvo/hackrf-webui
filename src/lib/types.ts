@@ -245,6 +245,7 @@ export type UsbLinkStatus = ObservedUsbLink & {
   sampleRateHz: number | null;
   nominalBytesPerSecond: number | null;
   testAvailability: UsbTestAvailability;
+  testUnavailableReason?: "insufficient-bandwidth";
 };
 export type UsbThroughputResult =
   | { source: "simulator"; measurement: null }

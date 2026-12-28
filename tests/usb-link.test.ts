@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import fs, { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import childProcess from "node:child_process";
+import fs, { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import Module, { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -92,20 +93,36 @@ async function nativeStatusFixture(t: TestContext) {
   mkdirSync(bin);
   for (const [command, script] of Object.entries({
     ffmpeg: "exit 0",
-    hackrf_info: "printf '%s\\n' 'Board ID Number: 2 (HackRF One)' 'Firmware Version: test-fw'",
+    hackrf_info: "printf '%s\\n' 'Board ID Number: 2 (HackRF One)' 'Firmware Version: test-fw' 'Hardware Revision: test-rev' 'Serial number: private-cli-id'",
+    hackrf_transfer: 'printf called > "${0%/*}/transfer-called"',
   })) {
     writeFileSync(path.join(bin, command), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
   }
   for (const [name, value] of Object.entries({
     PATH: bin,
     HACKRF_WEBUI_NATIVE_BIN: path.join(bin, "hackrf_info"),
+    HACKRF_WEBUI_DB_PATH: path.join(root, "usb.sqlite"),
     HACKRF_WEBUI_SIMULATOR: "0",
+    HACKRF_WEBUI_TOKEN: "",
+    NEXT_PUBLIC_HACKRF_WEBUI_TOKEN: "",
   })) {
     const previous = process.env[name];
     process.env[name] = value;
     t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
   }
   let inaccessible = false;
+  let afterProbe: (() => void) | undefined;
+  let probes = 0;
+  t.mock.method(childProcess, "spawnSync", new Proxy(childProcess.spawnSync, {
+    apply(original, thisArg, args) {
+      const result = Reflect.apply(original, thisArg, args);
+      if (args[0] === "hackrf_info") {
+        probes++;
+        afterProbe?.();
+      }
+      return result;
+    },
+  }));
   for (const name of ["readdirSync", "readFileSync"] as const) {
     t.mock.method(fs, name, new Proxy(fs[name], {
       apply(original, thisArg, [file, ...args]) {
@@ -124,7 +141,14 @@ async function nativeStatusFixture(t: TestContext) {
   t.mock.method(loader, "_load", (id: string, parent: unknown, isMain: boolean) =>
     id === "server-only" ? {} : load.call(loader, id, parent, isMain));
   const { hackrfService } = await import("@/server/hackrf");
-  return { add, status: (probe = true) => hackrfService.getStatus(probe), denyAccess: () => { inaccessible = true; } };
+  return {
+    add,
+    status: (probe = true) => hackrfService.getStatus(probe),
+    denyAccess: () => { inaccessible = true; },
+    onProbe: (change: () => void) => { afterProbe = change; },
+    probes: () => probes,
+    transferCalled: () => existsSync(path.join(bin, "transfer-called")),
+  };
 }
 
 test("native status removes model and cached firmware when sysfs becomes ambiguous", async (t) => {
@@ -150,4 +174,73 @@ test("native status keeps the identified model without speed or CLI metadata, bu
   const unknown = status();
   assert.equal(unknown.usbLink?.state, "unknown");
   assert.equal(unknown.product, "");
+});
+
+for (const [scenario, linkState, speedMbps, state, product] of [
+  ["disappearance", "disconnected", null, "disconnected", ""],
+  ["a second candidate", "unknown", null, "error", ""],
+  ["same-port reenumeration", "degraded", 12, "connected", "HackRF One"],
+] as const) {
+  for (const cache of ["cold", "expired"] as const) {
+    test(`native status revalidates ${scenario} during hackrf_info with ${cache} metadata`, async (t) => {
+      const { add, status, onProbe, probes } = await nativeStatusFixture(t);
+      // Alternate ports so no previous test can prime this observation's cache.
+      const name = cache === "cold" ? "2-1" : "2-2";
+      const device = add(name);
+      if (cache === "expired") {
+        let now = Date.now();
+        t.mock.method(Date, "now", () => now);
+        assert.equal(status().firmware, "test-fw");
+        assert.equal(probes(), 1);
+        now += 5_001;
+      }
+      const before = probes();
+      onProbe(() => {
+        if (scenario === "a second candidate") add("2-3", "480", "5", "604b");
+        else if (scenario === "same-port reenumeration") add(name, "12", "9");
+        else rmSync(device, { recursive: true });
+      });
+      const hardware = status();
+      assert.equal(probes(), before + 1);
+      assert.deepEqual({
+        state: hardware.state, product: hardware.product, firmware: hardware.firmware,
+        hardware: hardware.hardware, serial: hardware.serial, linkState: hardware.usbLink?.state,
+        speedMbps: hardware.usbLink?.speedMbps, testAvailability: hardware.usbLink?.testAvailability,
+      }, { state, product, firmware: "", hardware: "", serial: "", linkState, speedMbps, testAvailability: "unavailable" });
+    });
+  }
+}
+
+test("an idle physical 12 Mb/s link reports insufficient bandwidth for the RX test", async (t) => {
+  const { add, status } = await nativeStatusFixture(t);
+  add("3-1", "12");
+  const degraded = status(false);
+  assert.equal(degraded.state, "connected");
+  assert.deepEqual(degraded.usbLink, {
+    source: "usb", state: "degraded", speedMbps: 12, sampleRateHz: null, nominalBytesPerSecond: null,
+    testAvailability: "unavailable", testUnavailableReason: "insufficient-bandwidth",
+  });
+  add("3-1", "480", "5");
+  assert.deepEqual(status(false).usbLink, {
+    source: "usb", state: "high-speed", speedMbps: 480, sampleRateHz: null, nominalBytesPerSecond: null,
+    testAvailability: "available",
+  });
+});
+
+test("the USB test POST refuses 12 Mb/s before reserving or launching RX", async (t) => {
+  const { add, transferCalled } = await nativeStatusFixture(t);
+  add("3-1", "12");
+  const { POST } = await import("@/app/api/hardware/usb-test/route");
+  const { hackrfDeviceService } = await import("@/server/hackrf-device");
+  const claim = t.mock.method(hackrfDeviceService, "claim");
+  const response = await POST(new Request("http://127.0.0.1/api/hardware/usb-test", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: "ddbf748f-19ac-467a-9df9-775279517ce1" }),
+  }));
+  const refusal = await response.json();
+  assert.deepEqual({ status: response.status, code: refusal.code, claims: claim.mock.callCount(), launched: transferCalled() }, {
+    status: 503, code: "insufficient-bandwidth", claims: 0, launched: false,
+  });
+  assert.match(refusal.message, /insufficient USB bandwidth/i);
+  assert.equal(hackrfDeviceService.getOwner(), null);
 });

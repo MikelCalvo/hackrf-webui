@@ -5,7 +5,7 @@ import { CLS_BTN_GHOST, CLS_BTN_PRIMARY } from "@/components/module-ui";
 import { UsbLinkFields, useUsbStatus } from "@/components/usb-status";
 import { apiFetch } from "@/lib/api-client";
 import type { UsbThroughputResult } from "@/lib/types";
-import { usbLinkStateLabel } from "@/lib/usb-link";
+import { USB_TEST_INSUFFICIENT_BANDWIDTH, usbLinkStateLabel } from "@/lib/usb-link";
 
 const endpoint = "/api/hardware/usb-test";
 const number = new Intl.NumberFormat("en", { maximumFractionDigits: 3 });
@@ -113,7 +113,8 @@ export function UsbDiagnostics() {
       <p className="mt-2 text-sm text-[var(--muted)]">
         {link?.testAvailability === "busy" ? "Stop the active receiver session before testing." :
           link?.testAvailability === "running" && !pending ? "An RX throughput test is already running." :
-            link?.testAvailability === "unavailable" ? "The test requires one HackRF One with a known USB link and hackrf_transfer." :
+            link?.testAvailability === "unavailable" ? (link.testUnavailableReason === "insufficient-bandwidth"
+              ? USB_TEST_INSUFFICIENT_BANDWIDTH : "The test requires one HackRF One with a known USB link and hackrf_transfer.") :
               "Two seconds of RX at 8 MS/s. Samples are discarded; this never transmits."}
       </p>
       <div role="status" className="mt-2 text-sm">

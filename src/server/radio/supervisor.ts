@@ -9,7 +9,7 @@ import type { HardwareStatus, UsbThroughputResult } from "@/lib/types";
 import { hackrfService } from "@/server/hackrf";
 import { hackrfDeviceService } from "@/server/hackrf-device";
 import { isHackrfSimulatorEnabled } from "@/server/hackrf-simulator";
-import { measureUsbThroughput, usbExecutablePath, UsbTestError } from "@/server/usb-performance";
+import { measureUsbThroughput, usbTestReadiness, UsbTestError } from "@/server/usb-performance";
 import { getSimulatedUsbFixture, readUsbLink } from "@/server/usb-link";
 import { trackReceiverActivity } from "@/server/radio/activity-history";
 import { AsyncSerial } from "@/server/async-serial";
@@ -117,14 +117,12 @@ class RadioSupervisor {
       const simulator = isHackrfSimulatorEnabled();
       const fixture = simulator ? getSimulatedUsbFixture() : undefined;
       const before = !simulator || fixture ? readUsbLink(fixture) : null;
-      const binary = simulator ? null : usbExecutablePath("hackrf_transfer");
-      if ((before && (!before.identity || before.link.speedMbps === null)) || (!simulator && !binary)) {
-        throw new UsbTestError("unavailable");
-      }
+      const readiness = usbTestReadiness(before, simulator);
+      if (readiness.refusal) throw new UsbTestError(readiness.refusal);
       const abort = new AbortController();
       hackrfDeviceService.claim("usb-test", "a USB throughput test");
       this.usbTest = { id, abort };
-      const result = measureUsbThroughput(binary, simulator, AbortSignal.any([signal, abort.signal])).then((measurement) => {
+      const result = measureUsbThroughput(readiness.binary, simulator, AbortSignal.any([signal, abort.signal])).then((measurement) => {
         if (before) {
           const after = readUsbLink(fixture);
           if (before.identity !== after.identity || before.link.speedMbps !== after.link.speedMbps) throw new UsbTestError("failed");

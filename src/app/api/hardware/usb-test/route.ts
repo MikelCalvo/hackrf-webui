@@ -44,7 +44,7 @@ export async function POST(request: Request): Promise<Response> {
     return jsonNoStore(await radioSupervisor.runUsbTest(id, request.signal));
   } catch (error) {
     if (!(error instanceof UsbTestError)) return jsonMessage("RX throughput test failed.", 500);
-    const status = { busy: 409, cancelled: 409, unavailable: 503, timeout: 504, failed: 502 }[error.code];
+    const status = { busy: 409, cancelled: 409, unavailable: 503, "insufficient-bandwidth": 503, timeout: 504, failed: 502 }[error.code];
     return jsonNoStore({ code: error.code, message: error.message }, { status });
   }
 }

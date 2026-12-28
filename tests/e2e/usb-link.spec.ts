@@ -166,7 +166,26 @@ test("the desktop hardware badge does not name an unverified USB device", async 
   await expect(header).not.toContainText("HackRF One");
 });
 
+test("Runtime explains why a physical 12 Mb/s link cannot run the RX test", async ({ page }) => {
+  // Project a physical refusal onto the real simulator's status response; no USB is opened.
+  await page.route("**/api/hardware", async (route) => {
+    const upstream = await route.fetch();
+    const status = await upstream.json();
+    await route.fulfill({ response: upstream, json: {
+      ...status, product: "HackRF One", firmware: "", hardware: "", serial: "",
+      usbLink: { ...status.usbLink, source: "usb", state: "degraded", speedMbps: 12,
+        testAvailability: "unavailable", testUnavailableReason: "insufficient-bandwidth" },
+    } });
+  });
+  await page.goto("/runtime");
+  const runtime = page.locator("#usb-link");
+  await expect(runtime.getByText("12 Mb/s", { exact: true })).toBeVisible();
+  await expect(runtime.getByRole("button", { name: "Run RX throughput test" })).toBeDisabled();
+  await expect(runtime.getByText(/insufficient USB bandwidth/i)).toBeVisible();
+});
+
 test("runtime only starts a test on click, cancels and cleans up, and reports no physical measurement in simulator", async ({ page, request }) => {
+  connect(12, 1);
   const endpoint = "/api/hardware/usb-test";
   const fm = { kind: "fm", module: "fm", controls: { lna: 0, vga: 0, audioGain: 1 }, station: { id: "usb-e2e", name: "USB E2E", freqMhz: 100 } };
   let starts = 0;

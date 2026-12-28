@@ -4,19 +4,26 @@ import { delimiter, join } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import type { UsbThroughputResult } from "@/lib/types";
+import { USB_TEST_INSUFFICIENT_BANDWIDTH } from "@/lib/usb-link";
+import type { UsbLinkObservation } from "@/server/usb-link";
 
 export const USB_TEST_SAMPLE_RATE = 8_000_000;
 const SECONDS = 2;
 const SAMPLES = USB_TEST_SAMPLE_RATE * SECONDS;
 const BYTES = SAMPLES * 2; // One signed byte per I and Q component.
 const RUN_TIMEOUT_MS = 8_000;
+// Even the nominal link rate must fit the payload, with time left for USB overhead and startup.
+const MIN_TEST_LINK_MBPS = (BYTES * 8) / (RUN_TIMEOUT_MS * 1_000);
 const TERMINATION_GRACE_MS = 200;
 
+type UsbTestRefusal = "unavailable" | "insufficient-bandwidth";
+
 export class UsbTestError extends Error {
-  constructor(readonly code: "busy" | "unavailable" | "cancelled" | "timeout" | "failed") {
+  constructor(readonly code: UsbTestRefusal | "busy" | "cancelled" | "timeout" | "failed") {
     super({
       busy: "Stop the active receiver session or wait for the other USB throughput test.",
       unavailable: "A single HackRF One with a known USB link and hackrf_transfer is required.",
+      "insufficient-bandwidth": USB_TEST_INSUFFICIENT_BANDWIDTH,
       cancelled: "RX throughput test cancelled.",
       timeout: "RX throughput test timed out.",
       failed: "RX throughput test did not complete. Check the connection and try again.",
@@ -40,6 +47,17 @@ export function usbExecutablePath(command: "hackrf_transfer" | "hackrf_info"): s
     } catch { /* try the next executable directory */ }
   }
   return null;
+}
+
+// Used both for the idle status and just before a test can claim the receiver.
+export function usbTestReadiness(observation: UsbLinkObservation | null, simulator: boolean):
+  { refusal: null; binary: string | null } | { refusal: UsbTestRefusal } {
+  if (simulator && !observation) return { refusal: null, binary: null };
+  if (!observation?.identity || observation.link.speedMbps === null) return { refusal: "unavailable" };
+  if (simulator) return { refusal: null, binary: null };
+  if (observation.link.speedMbps <= MIN_TEST_LINK_MBPS) return { refusal: "insufficient-bandwidth" };
+  const binary = usbExecutablePath("hackrf_transfer");
+  return binary ? { refusal: null, binary } : { refusal: "unavailable" };
 }
 
 function abortError(signal: AbortSignal): UsbTestError {

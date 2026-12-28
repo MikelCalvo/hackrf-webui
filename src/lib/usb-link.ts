@@ -1,5 +1,7 @@
 import type { ObservedUsbLink } from "@/lib/types";
 
+export const USB_TEST_INSUFFICIENT_BANDWIDTH = "Insufficient USB bandwidth for the RX throughput test. Reconnect at High-Speed and try again.";
+
 const labels: Record<ObservedUsbLink["state"], string> = {
   "high-speed": "High-speed", degraded: "Degraded", disconnected: "Disconnected", unknown: "Unknown",
 };
