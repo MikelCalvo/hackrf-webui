@@ -98,7 +98,9 @@ test("digest opens on demand, follows the exact pending window, and only marks a
     const exact = `/sigint?savedFrom=${snapshot.window.fromMs}&savedBefore=${snapshot.window.toMs}`;
     await expect(all).toHaveAttribute("href", exact);
     await expect(pending).toHaveAttribute("href", `${exact}&reviewStatus=pending`);
+    const readDetail = page.waitForRequest((req) => new URL(req.url()).pathname === `/api/sigint/captures/${fixture.id}-new`);
     await pending.click();
+    expect(new URL((await readDetail).url()).searchParams.get("analysis")).toBe("existing");
     const queue = page.getByTestId("sigint-capture-queue");
     await expect(queue.getByRole("button", { name: /Synthetic pending digest recording/ })).toBeVisible();
     await expect(queue.getByRole("button", { name: /Synthetic (old|kept) digest recording/ })).toHaveCount(0);
@@ -148,7 +150,9 @@ test("exact capture links select old evidence on initial and same-page navigatio
     await page.goto("/fm");
     await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ filtersCollapsed: false, detailCollapsed: true })), layoutKey);
     expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").detailCollapsed, layoutKey)).toBe(true);
+    const opened = page.waitForRequest((req) => new URL(req.url()).pathname === `/api/sigint/captures/${fixture.id}-old`);
     await page.goto(`/sigint?capture=${fixture.id}-old`);
+    expect(new URL((await opened).url()).searchParams.get("analysis")).toBe("existing");
     await expect(detail.getByRole("heading", { name: "Synthetic old digest recording" })).toBeVisible();
     await expect(page.locator(`[data-capture-row="${fixture.id}-old"]`)).toHaveAttribute("aria-pressed", "true");
     await expect(detail.locator("audio")).toBeVisible();

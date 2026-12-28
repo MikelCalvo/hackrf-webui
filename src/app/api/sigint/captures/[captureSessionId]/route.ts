@@ -28,9 +28,11 @@ export async function GET(
     return authFailure;
   }
 
-  warmAnalysisBackfill();
   const { captureSessionId } = await context.params;
-  ensureCaptureAnalysisUpToDate(captureSessionId);
+  if (request.nextUrl.searchParams.get("analysis") !== "existing") {
+    warmAnalysisBackfill();
+    ensureCaptureAnalysisUpToDate(captureSessionId);
+  }
   const detail = getSigintCaptureDetail(captureSessionId);
   if (!detail) {
     return Response.json({ message: "Capture session not found." }, { status: 404 });

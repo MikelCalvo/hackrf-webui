@@ -31,7 +31,8 @@ export async function GET(request: NextRequest): Promise<Response> {
 
   const scope = parseSigintScope(request.nextUrl.searchParams);
   if (!scope) return jsonMessage("Invalid capture or saved time window.");
-  warmAnalysisBackfill();
+  // Following a report window or a palette result is an archive read, not a request for analysis.
+  if (!scope.savedWindow && !scope.captureId) warmAnalysisBackfill();
   const moduleId = request.nextUrl.searchParams.get("module")?.trim() ?? "all";
   const reviewStatus = request.nextUrl.searchParams.get("reviewStatus")?.trim() ?? "all";
   const analysis = request.nextUrl.searchParams.get("analysis")?.trim() ?? "all";

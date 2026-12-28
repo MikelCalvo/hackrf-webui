@@ -281,8 +281,11 @@ export async function fetchSigintCaptures(
   return ensureOk(response).then((res) => res.json()) as Promise<SigintCaptureListResponse>;
 }
 
-export async function fetchSigintCaptureDetail(captureSessionId: string, signal?: AbortSignal): Promise<SigintCaptureDetail> {
-  const response = await apiFetch(`/api/sigint/captures/${encodeURIComponent(captureSessionId)}`, {
+export async function fetchSigintCaptureDetail(
+  captureSessionId: string, signal?: AbortSignal, analysis: "existing" | "auto" = "auto",
+): Promise<SigintCaptureDetail> {
+  const suffix = analysis === "existing" ? "?analysis=existing" : "";
+  const response = await apiFetch(`/api/sigint/captures/${encodeURIComponent(captureSessionId)}${suffix}`, {
     cache: "no-store",
     signal,
   });

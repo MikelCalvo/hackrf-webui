@@ -950,13 +950,14 @@ export function SigintModule({ location }: SigintModuleProps) {
     if (row) scroll.scrollTop += row.getBoundingClientRect().top - anchor.top;
   }, [capturePage]);
 
+  const detailAnalysis = filters.savedWindow || filters.captureId ? "existing" : "auto";
   const loadCaptureDetail = useCallback(async (id: string, background = false) => {
     if (background && (detailRequestRef.current || reviewSavesRef.current.has(id))) return;
     detailRequestRef.current?.abort();
     const controller = new AbortController();
     detailRequestRef.current = controller;
     try {
-      const detail = await fetchSigintCaptureDetail(id, controller.signal);
+      const detail = await fetchSigintCaptureDetail(id, controller.signal, detailAnalysis);
       if (controller.signal.aborted || selectedCaptureRef.current !== id) return;
       setCaptureDetail(detail);
       setCaptureDetailError("");
@@ -970,7 +971,7 @@ export function SigintModule({ location }: SigintModuleProps) {
         setCaptureDetailLoading(false);
       }
     }
-  }, []);
+  }, [detailAnalysis]);
 
   useEffect(() => {
     if (tab !== "captures" || !validLink) return;

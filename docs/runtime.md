@@ -23,7 +23,7 @@ Replay requires a secure context (localhost, loopback or HTTPS), Web Audio and A
 Receiver time is sampled from managed sessions. Only observed intervals, not downtime between observations, contribute. Checkpoints may lag by 30 seconds; prior versions did not record this history. Error counts distinguish session errors, missing devices and lost streams. The existing `scan_runs` table stores these spans and categories, not audio or error text. Only this feature's spans and issues older than 30 days are pruned on daily maintenance.
 
 - `GET /api/activity-summary?since=<Unix milliseconds>` returns the server's time window and counts. Use `savedFrom` and `savedBefore` with `/sigint` to reopen that window, optionally with `reviewStatus=pending`.
-- `GET /api/command-palette?q=<text>&country=<catalog ID>` returns matching station and capture metadata. Local presets remain in the browser. `/sigint?capture=<id>` opens that recording without autoplay. Both API reads use the normal sensitive-request policy and do not enqueue analysis.
+- `GET /api/command-palette?q=<text>&country=<catalog ID>` returns matching station and capture metadata. Local presets remain in the browser. `/sigint?capture=<id>` opens that recording without autoplay. Both API reads use the normal sensitive-request policy and do not enqueue analysis. SIGINT lists filtered by these links skip worker startup. While the scope is active, detail and refresh requests use `?analysis=existing` to read existing results only. Returning to the unfiltered archive restores its usual analysis policy.
 
 ## Start script
 

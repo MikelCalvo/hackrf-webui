@@ -179,6 +179,38 @@ test("hardware observations coalesce repeated disconnect checks, ignore unknown 
   ]);
 });
 
+test("linked archive reads never wake the worker or queue jobs, even with AI enabled", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { sqliteDb } = await import("@/server/db/client");
+  const { GET: list } = await import("@/app/api/sigint/captures/route");
+  const { GET: detail } = await import("@/app/api/sigint/captures/[captureSessionId]/route");
+  const { getAnalysisWorkerStatus } = await import("@/server/analysis-worker");
+  delete process.env.HACKRF_WEBUI_SKIP_AI;
+  delete process.env.SKIP_AI;
+  const id = "linked-read";
+  sqliteDb.prepare(`INSERT INTO capture_sessions
+    (id, module, reason, status, started_at_ms, freq_hz, created_at_ms, updated_at_ms)
+    VALUES (?, 'pmr', 'activity', 'saved', ?, 446006250, ?, ?)`).run(id, from, from, from);
+  const jobs = () => sqliteDb.prepare("SELECT id FROM analysis_jobs WHERE capture_session_id = ?").all(id).length;
+  const read = (suffix: string) => detail(request(`/api/sigint/captures/${id}${suffix}`, token), {
+    params: Promise.resolve({ captureSessionId: id }),
+  });
+  const before = await getAnalysisWorkerStatus();
+  assert.ok(before.enabled && !before.workerRunning);
+  assert.equal(jobs(), 0);
+  for (const scope of [`savedFrom=${from}&savedBefore=${now}`, `capture=${id}`]) {
+    assert.equal((await list(request(`/api/sigint/captures?${scope}`, token))).status, 200);
+  }
+  const afterList = (await getAnalysisWorkerStatus()).workerRunning;
+  assert.equal((await read("?analysis=existing")).status, 200);
+  const linkedEffects = { afterList, afterDetail: (await getAnalysisWorkerStatus()).workerRunning, jobs: jobs() };
+  // Positive control: normal SIGINT details still request the preferred analysis.
+  assert.equal((await read("")).status, 200);
+  assert.equal(jobs(), 1);
+  assert.equal((await getAnalysisWorkerStatus()).workerRunning, true);
+  assert.deepEqual(linkedEffects, { afterList: false, afterDetail: false, jobs: 0 });
+});
+
 const savedView = { id: "test", name: "Exact window", filters: {
   module: "all", reviewStatus: "pending", analysis: "all", hasAudio: false, hasRawIq: false, q: "", limit: 50,
   savedWindow: window,
