@@ -77,8 +77,11 @@ export function fmReception(session: Pick<FmSessionSnapshot,
   return { streamId, quality, feed };
 }
 
-/** Find the first persistent FM-width lobe in the requested direction. */
-export function findFmSignal(frames: SpectrumFrame[], hz: number, direction: 1 | -1, now: number, origin = hz): number | null {
+// Inspect the inner part of each window, well away from its roll-off. The
+// positive edge is limited by the receiver's +250 kHz offset on the RF side.
+export const FM_SCAN_CENTERS = Array.from({ length: 21 }, (_, i) => Math.min(107_500_000, 88_000_000 + i * 1_000_000));
+
+function peaks(frames: SpectrumFrame[], hz: number, now: number, raster: number) {
   const votes = new Map<number, number>();
   const times = new Set<string>();
   for (const frame of frames) {
@@ -94,10 +97,21 @@ export function findFmSignal(frames: SpectrumFrame[], hz: number, direction: 1 |
       const band = view.bins.filter((v) => Math.abs(v.offset - offset) <= 90_000 && v.db > noise + 8);
       if (band.length < 3) continue;
       const center = band.reduce((sum, v) => sum + v.offset * (v.db - noise), 0) / band.reduce((sum,v) => sum + v.db - noise, 0);
-      const target = Math.round((hz + center) / 50_000) * 50_000;
-      if ((target - origin) * direction >= 150_000 && target >= 64_000_000 && target <= 108_000_000) seen.add(target);
+      const target = Math.round((hz + center) / raster) * raster;
+      if (target >= 64_000_000 && target <= 108_000_000) seen.add(target);
     }
     for (const target of seen) votes.set(target, (votes.get(target) ?? 0) + 1);
   }
-  return [...votes.keys()].filter((f) => votes.get(f)! >= 2).sort((a,b) => (a - b) * direction)[0] ?? null;
+  return [...votes.keys()].filter((f) => votes.get(f)! >= 2).sort((a, b) => a - b);
+}
+
+/** Find the first persistent FM-width lobe in the requested direction. */
+export function findFmSignal(frames: SpectrumFrame[], hz: number, direction: 1 | -1, now: number, origin = hz): number | null {
+  const options = peaks(frames, hz, now, 50_000).filter((f) => (f - origin) * direction >= 150_000);
+  return (direction === 1 ? options[0] : options.at(-1)) ?? null;
+}
+
+// A sweep hit is only a candidate. Revisit it on center before saving it.
+export function fmCandidates(frames: SpectrumFrame[], hz: number, now: number): number[] {
+  return peaks(frames, hz, now, 100_000).filter((f) => f >= 87_500_000 && Math.abs(f - hz) <= 550_000);
 }
