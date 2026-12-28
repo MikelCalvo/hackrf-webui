@@ -20,6 +20,9 @@ const fail = (mhz: number) => `RETUNE_FAILED target=${mhz.toFixed(6)} MHz error=
 // The protocol owner tests decoding. This double exposes the integration's
 // exact admitted blocks and requires new groups after a reset or silence.
 const ingested: Array<readonly number[]> = [];
+const observations: { site: import("@/lib/fm-survey").FmSite; sample: import("@/lib/fm-survey").FmObservation }[] = [];
+const scans: import("@/lib/fm-survey").FmScan[] = [];
+let storageDown = false;
 class DecoderDouble {
   private pi = 0;
   private count = 0;
@@ -82,13 +85,24 @@ async function setup(t: TestContext, simulated = false) {
   }
   simulator(simulated);
   drivers.clear();
-  recents.length = ingested.length = 0;
+  observations.length = scans.length = recents.length = ingested.length = 0;
+  storageDown = false;
   disconnected = false;
   const runtime = { stop: async () => {}, getStatus: () => ({ state: "idle" }) };
   const loader = Module as typeof Module & { _load: (id: string, parent: unknown, main: boolean) => unknown };
   const load = loader._load;
   t.mock.method(loader, "_load", function (this: typeof Module, id: string, parent: unknown, main: boolean) {
     if (id === "server-only") return {};
+    if (id === "@/server/fm-history") return {
+      recordFmObservation(site: unknown, sample: unknown) {
+        if (storageDown) throw new Error("Disk unavailable");
+        observations.push({ site, sample } as typeof observations[number]);
+      },
+      saveFmScan(scan: typeof scans[number]) {
+        if (storageDown) throw new Error("Disk unavailable");
+        scans.push(structuredClone(scan));
+      },
+    };
     if (id === "@/server/fm-rds") return { FmRdsDecoder: DecoderDouble };
     if (id === "@/server/station-library") return { recordConfirmedStation: (station: ReturnType<typeof stationFromTune>) => recents.push(station) };
     if (id === "@/server/activity-events" || id === "@/server/radio/activity-history") return { trackReceiverActivity: () => {} };
@@ -129,6 +143,153 @@ async function setup(t: TestContext, simulated = false) {
   const write = (s: string) => drivers.get(0)!.stderr.write(s);
   return { hackrfService, radioSupervisor, id, events, current, update, tick, write };
 }
+
+
+
+test("SURVEY is private: fresh groups after ACK, never visible as live RDS, fenced by restore", async (t) => {
+  const { hackrfService: device, write, current } = await setup(t);
+  const id = current().streamId!;
+  assert.ok(device.retune(nextHz, "probe", "wfm", null, id, "survey"));
+  assert.deepEqual(drivers.get(0)!.commands, [`SURVEY ${nextHz}\n`]);
+  write(group(nextHz) + ack(next.freqMhz) + group(nextHz));
+  assert.equal(device.getWfmSurveyRds(id, nextHz), null);
+  write(group(nextHz));
+  assert.equal(device.getWfmSurveyRds(id, nextHz)?.pi, "E123");
+  assert.equal(device.getWfmRds(id, nextHz), null);
+  assert.equal(device.getWfmSurveyRds(id, originHz), null);
+  assert.equal(device.getWfmSurveyRds("other", nextHz), null);
+  assert.ok(device.retune(originHz, origin.name, "wfm", null, id, "seek"));
+  assert.equal(device.getWfmSurveyRds(id, nextHz), null);
+  write(ack(origin.freqMhz) + group().repeat(2));
+  assert.equal(device.getWfmSurveyRds(id, originHz), null);
+  assert.ok(device.resumeWfmAudio(id, originHz));
+  assert.equal(device.getWfmRds(id, originHz), null);
+});
+
+function spectrum(hz: number, signal = true) {
+  const bins = Array.from({ length: 128 }, (_, i) => signal && Math.abs(i - 64) < 4 ? 1 : .45);
+  return `SPECTRUM center=${hz} span=2000000 peak=64 bins=${bins.join(",")}\n`;
+}
+
+test("passive history requires reception and excludes stale RDS, free text and all seek probes", async (t) => {
+  const { write, tick, current, update } = await setup(t);
+  const site = { key: "local", label: "Local" };
+  assert.deepEqual(current().site, site);
+  for (let i = 0; i < 7; i++) { write(spectrum(originHz, false)); tick(); }
+  assert.deepEqual(observations, []);
+  write(group().repeat(2)); tick();
+  assert.deepEqual(observations, [{ site, sample: { freqHz: originHz, pi: "E123", ps: "AIR PS",
+    at: Date.now() - 300, snrDb: null, alternativeFrequenciesHz: [103300000] } }]);
+  tick(9000);
+  assert.equal(observations.length, 1);
+  await update({ seek: 1 });
+  for (let i = 0; i < 4; i++) { write(spectrum(originHz) + group().repeat(2)); tick(); }
+  assert.equal(observations.length, 1);
+  await update({ seek: 0 });
+  const other = { key: "city:test", label: "Other" };
+  await update({ station: next, site: other });
+  write(fail(next.freqMhz)); tick();
+  assert.deepEqual(current().site, site);
+  await update({ station: next, site: other });
+  write(ack(next.freqMhz)); tick();
+  assert.deepEqual(current().site, other);
+  for (let i = 0; i < 10; i++) { write(spectrum(nextHz)); tick(); }
+  assert.equal(observations.length, 2);
+  assert.equal(observations[1].sample.pi, null);
+  assert.ok(observations[1].sample.snrDb! > 10);
+  assert.deepEqual(observations[1].site, other);
+  storageDown = true;
+  write(group(nextHz, "FACE").repeat(2)); tick();
+  assert.ok(current().audioAvailable);
+  assert.match(current().scanMessage!, /history/i);
+});
+
+test("two-phase survey keeps the origin, rechecks candidates, and resumes only after a restore ACK", async (t) => {
+  const { current, update, tick, write, events } = await setup(t);
+  const { commands } = drivers.get(0)!;
+  const streamId = current().streamId;
+  await update({ scan: "start" });
+  assert.equal(current().scan?.stage, "sweep");
+  assert.equal(current().audioAvailable, false);
+  for (const patch of [{ scan: "start" } as const, { station: next }, { controls }, { seek: 1 } as const]) {
+    await assert.rejects(update(patch), /scan/i);
+  }
+  let done = 0;
+  for (let i = 0; i < 320 && current().scan; i++) {
+    const scan = current().scan!;
+    assert.deepEqual(current().activeStation, origin);
+    assert.equal(current().pendingStation, null);
+    assert.equal(current().rds, null);
+    assert.equal(current().seeking, null);
+    assert.equal(current().audioAvailable, false);
+    if (commands.length > done) {
+      const cmd = commands[done++];
+      assert.equal(cmd, `${scan.stage === "verify" ? "SURVEY" : "SEEK"} ${scan.freqHz}\n`);
+      write(ack(scan.freqHz / 1e6));
+    }
+    const hz = scan.freqHz;
+    write(spectrum(hz, hz === 88e6 || (hz === 89e6 && scan.stage === "sweep")));
+    if (hz === 88e6) write(group(hz, "CDEF").repeat(2));
+    tick();
+  }
+  assert.equal(current().scan, null);
+  assert.deepEqual(commands.slice(-4), ["SURVEY 88000000\n", "SURVEY 89000000\n", "SEEK 99900000\n", "LISTEN 99900000\n"]);
+  assert.equal(drivers.size, 1);
+  assert.equal(scans.length, 1);
+  assert.equal(scans[0].status, "complete");
+  assert.deepEqual(scans[0].results.map((r) => [r.freqHz, r.pi, r.ps]), [[88e6, "CDEF", "AIR PS"]]);
+  assert.doesNotMatch(JSON.stringify([events, scans]), /Live multiplex/);
+  assert.deepEqual(observations, []);
+  assert.deepEqual(recents, []);
+  assert.equal(current().streamId, streamId);
+  assert.ok(current().audioAvailable);
+  assert.equal(current().rds, null);
+});
+
+test("scan cancellation drains the pending command, never listening after failed restore", async (t) => {
+  const { current, tick, update, write } = await setup(t);
+  await update({ scan: "start" });
+  const { commands } = drivers.get(0)!;
+  assert.deepEqual(commands, ["SEEK 88000000\n"]);
+  await update({ scan: "cancel" });
+  assert.ok(current().scan?.cancelling);
+  tick(600);
+  assert.equal(commands.length, 1);
+  write(ack(88)); tick();
+  assert.equal(current().scan?.stage, "restore");
+  write(fail(origin.freqMhz)); tick();
+  assert.equal(current().state, "error");
+  assert.equal(current().scan, null);
+  assert.equal(scans[0].status, "failed");
+  assert.equal(current().audioAvailable, false);
+  tick(2400);
+  assert.deepEqual(commands, ["SEEK 88000000\n", "SEEK 99900000\n"]);
+  assert.equal(current().audioAvailable, false);
+});
+
+for (const reason of ["loss", "timeout", "stop", "storage"]) test(`scan safety: ${reason}`, async (t) => {
+  const { current, tick, update, write, radioSupervisor, id } = await setup(t);
+  await update({ scan: "start" });
+  assert.ok(current().scan);
+  if (reason === "stop") {
+    await radioSupervisor.stopSession(id);
+    assert.equal(scans[0].status, "cancelled");
+  } else if (reason === "storage") {
+    storageDown = true;
+    await update({ scan: "cancel" });
+    write(ack(88)); tick(); write(ack(origin.freqMhz)); tick();
+    assert.ok(current().audioAvailable);
+    assert.match(current().scanMessage!, /not saved/i);
+  } else {
+    disconnected = reason === "loss";
+    tick(reason === "timeout" ? 5400 : 300);
+    assert.equal(current().state, "error");
+    write(ack(88)); tick();
+    assert.equal(current().audioAvailable, false);
+    assert.equal(scans[0].status, "failed");
+  }
+  assert.equal(scans.length, reason === "storage" ? 0 : 1);
+});
 
 const rdsOf = (snapshot: RadioSessionEvent["snapshot"]) => (snapshot as FmSessionSnapshot).rds ?? null;
 const pollRds = (events: RadioSessionEvent[]) => rdsOf(events.at(-1)!.snapshot);
