@@ -1,0 +1,131 @@
+import { expect, test } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("hackrf-webui.location.v2", JSON.stringify({
+      version: 2, configured: true, sourceMode: "catalog", gpsdFallbackMode: "catalog",
+      catalogScope: { regionId: "europe", regionName: "Europe", countryId: "spain", countryCode: "ES",
+        countryName: "Spain", cityId: "es-bilbao", cityName: "Bilbao", latitude: 43.26, longitude: -2.93 },
+      mapPin: null, updatedAt: new Date().toISOString(),
+    }));
+  });
+});
+
+const endpoint = "/api/radio/sessions";
+test.beforeEach(async ({ request }) => {
+  expect((await (await request.get("/api/hardware")).json()).product).toBe("HackRF Simulator");
+  expect((await (await request.get(endpoint)).json()).sessions).toEqual([]);
+});
+
+test.afterEach(async ({ request }) => {
+  if ((await (await request.get("/api/hardware")).json()).product !== "HackRF Simulator") return;
+  for (const { id } of (await (await request.get(endpoint)).json()).sessions) {
+    await request.delete(`${endpoint}/${id}`);
+  }
+});
+
+test("dial edits do not tune until submitted; seek and cancel preserve the FM session", async ({ page, request }) => {
+  await page.goto("/fm");
+  const dial = page.getByLabel("Dial frequency in MHz");
+  await dial.fill("99,95");
+  expect((await (await request.get(endpoint)).json()).sessions).toEqual([]);
+  await dial.press("Enter");
+  const bar = page.getByRole("region", { name: "Active receiver" });
+  await expect(bar).toContainText("99.95 MHz");
+  const active = async () => (await (await request.get(endpoint)).json()).sessions[0];
+  const { id, streamId } = await active();
+  await page.getByLabel("FM tuning step").selectOption("50000");
+  const scale = page.getByRole("slider", { name: "FM dial" });
+  await scale.press("ArrowLeft");
+  await expect.poll(async () => (await active()).activeStation.freqMhz).toBe(99.9);
+  await expect(page.getByLabel("Live FM quality")).toContainText("dBFS");
+  await page.getByRole("button", { name: "Seek higher signal" }).click();
+  await expect.poll(async () => (await active()).activeStation.freqMhz).toBe(100.5);
+  await expect(dial).toHaveValue("100.50");
+  await expect(page.getByRole("complementary", { name: "Station details" }).getByRole("heading")).toContainText("100.5");
+  await expect(page.getByRole("complementary", { name: "Station details" }).getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Seek lower signal" }).click();
+  await page.getByRole("button", { name: "Cancel seek" }).click();
+  await expect.poll(async () => (await active()).seeking).toBeNull();
+  expect(await active()).toMatchObject({ id, streamId, activeStation: { freqMhz: 100.5 } });
+  await expect(bar.locator("audio")).toHaveCount(1);
+  await dial.fill("108.2");
+  await dial.press("Enter");
+  await expect(page.getByText("Enter 64 to 108 MHz.")).toBeVisible();
+  expect((await active()).activeStation.freqMhz).toBe(100.5);
+});
+
+test("gain presets are local drafts; Apply compares the same station only", async ({ page, request }) => {
+  await page.goto("/fm");
+  const dial = page.getByLabel("Dial frequency in MHz");
+  await dial.fill("99.9");
+  await dial.press("Enter");
+  await expect(page.getByLabel("Live FM quality")).toContainText("dBFS");
+  const lna = page.getByRole("slider", { name: "FM LNA gain" });
+  await lna.press("ArrowRight");
+  await page.getByLabel("Profile name").fill("Desk");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await lna.press("ArrowLeft");
+  await page.getByRole("button", { name: "Load Desk" }).click();
+  await expect(lna).toHaveValue("32");
+  const current = async () => (await (await request.get(endpoint)).json()).sessions[0];
+  expect((await current()).controls.lna).toBe(24);
+  await page.getByRole("button", { name: "Apply to live FM" }).click();
+  await expect.poll(async () => (await current()).controls.lna).toBe(32);
+  await expect(page.getByLabel("Gain comparison")).toContainText("dBFS");
+  await dial.fill("100.5");
+  await dial.press("Enter");
+  await expect.poll(async () => (await current()).activeStation.freqMhz).toBe(100.5);
+  await expect(page.getByLabel("Gain comparison")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Load Desk" })).toBeVisible();
+});
+
+test("touch-sized FM dial fits a phone alongside catalog and spectrum controls", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/fm");
+  await expect(page.getByText("Euskadi Irratia").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Seek lower signal" })).toBeDisabled();
+  await page.getByLabel("Dial frequency in MHz").fill("99.9");
+  await page.getByRole("button", { name: "Tune dial" }).click();
+  await expect(page.getByLabel("Live FM quality")).toBeVisible();
+  for (const name of ["Tune dial", "Step down", "Step up", "Seek lower signal", "Seek higher signal"]) {
+    const button = page.getByRole("button", { name, exact: true });
+    const rect = await button.boundingBox();
+    expect(rect && rect.x >= 0 && rect.x + rect.width <= 360 && rect.height >= 36).toBeTruthy();
+    await button.click({ trial: true });
+  }
+  await expect(page.getByRole("slider", { name: "FM dial" })).toBeVisible();
+  const stations = page.getByLabel("FM stations", { exact: true });
+  await stations.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(() => stations.evaluate((el) => {
+    const last = el.querySelectorAll("[data-station-id]");
+    const row = last[last.length - 1]?.getBoundingClientRect();
+    return !!row && row.bottom <= el.getBoundingClientRect().bottom + 1 && row.top >= el.getBoundingClientRect().top;
+  })).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test("wheel and drag use the dial step, not the current station list", async ({ page, request }) => {
+  await page.goto("/fm");
+  const dial = page.getByLabel("Dial frequency in MHz");
+  await dial.fill("99.9");
+  await dial.press("Enter");
+  await expect(page.getByLabel("Live FM quality")).toBeVisible();
+  const active = async () => (await (await request.get(endpoint)).json()).sessions[0];
+  const scale = page.getByRole("slider", { name: "FM dial" });
+  await scale.hover();
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await active()).activeStation.freqMhz).toBe(100);
+  const rect = (await scale.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width * .5, rect.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width * .4, rect.y + 20, { steps: 4 });
+  expect((await active()).activeStation.freqMhz).toBe(100);
+  await page.mouse.up();
+  await expect.poll(async () => (await active()).activeStation.freqMhz).toBe(100.2);
+  await expect(page.getByLabel("Live FM quality")).toBeVisible();
+  await expect(page.getByText("FM active", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Hide", exact: true })).toBeVisible();
+});

@@ -26,7 +26,12 @@ const AIS_FRAME_HISTORY_LIMIT = 18;
 const AIS_CENTER_SPUR_SUPPRESSION_WIDTH_HZ = 6_000;
 const AIS_SPECTRUM_SMOOTHING_RADIUS = 2;
 
+import { FmMeter } from "@/components/fm-reception";
+import type { FmQuality } from "@/lib/reception-quality";
+
 type SpectrumDockProps = {
+  quality?: FmQuality | null;
+  simulated?: boolean;
   moduleId: string;
   viewRangeHz?: { minFreqHz: number; maxFreqHz: number } | null;
   maxZoom?: number;
@@ -1114,6 +1119,7 @@ export const SpectrumDock = memo(function SpectrumDock({
   expectedOwner = "audio",
   expectedDemodMode,
   markers = [],
+  quality, simulated,
 }: SpectrumDockProps) {
   const [prefs, setPrefs] = useState<SpectrumDockPrefs>(DEFAULT_PREFS);
   const [ready, setReady] = useState(false);
@@ -1511,7 +1517,11 @@ export const SpectrumDock = memo(function SpectrumDock({
       ) : null}
 
       <div className="flex items-center justify-between gap-3 px-4 py-2">
-        {isTight ? (
+        {quality && !prefs.open ? (
+          <div className="min-w-0 font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)]">
+            Spectrum Dock <span className="ml-2 text-[var(--highlight)]">FM active</span>
+          </div>
+        ) : isTight ? (
           <div className="flex min-w-0 items-center gap-2.5">
               <span className={cx("h-2 w-2 shrink-0 rounded-full", toneForState(compatibleSnapshot?.state ?? "idle"))} />
               <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
@@ -1571,7 +1581,8 @@ export const SpectrumDock = memo(function SpectrumDock({
         </div>
       </div>
 
-      <div className="border-t border-white/[0.05] px-4 pb-4 pt-3">
+      {quality && <FmMeter quality={quality} simulated={!!simulated} />}
+      <div className={prefs.open ? "border-t border-white/[0.05] px-4 pb-4 pt-3" : "hidden"}>
         <div className={cx("overflow-hidden rounded-2xl border border-white/[0.08] bg-[rgba(4,9,18,0.88)]", !prefs.open && "opacity-95")}>
           {prefs.open ? (
             <>

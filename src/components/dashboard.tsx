@@ -33,6 +33,9 @@ import { deriveRuntimeSummary, type RuntimeDiagnostics, type RuntimeSummary } fr
 import { ActivitySummaryControl } from "@/components/activity-summary";
 import { LocationModal } from "@/components/location-modal";
 import { SpectrumDock } from "@/components/spectrum-dock";
+import { FmDial } from "@/components/fm-dial";
+import { FmGains, useFmQuality } from "@/components/fm-reception";
+import { dialText } from "@/lib/fm-tuner";
 import { SettingsModule } from "@/components/settings";
 import {
   CLS_BTN_GHOST,
@@ -615,7 +618,9 @@ export function Dashboard({
   activeModule: AppViewId;
   manifest: CatalogManifest;
 }) {
-  const { session: fmSession, createSession, stopSession } = useRadioSession("fm");
+  const { session: fmSession, createSession, stopSession, updateSession } = useRadioSession("fm");
+  const fmQuality = useFmQuality(activeModule === "fm" ? fmSession : null);
+  const favorites = useMemo<number[]>(() => [], []);
   const listRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const cacheRef = useRef<Record<string, LoadedCountryCatalog>>({});
@@ -1137,15 +1142,29 @@ export function Dashboard({
     });
   }, [activeCity, activeCountry, activeRegion, allStations, deferredQuery, isFmModule]);
 
+  const dialStation = isFmModule && fmSession?.state === "active" && !fmSession.seeking
+    && fmSession.activeStation?.id.startsWith("dial:") ? fmSession.activeStation : null;
+  const dialId = dialStation?.id;
+  const dialName = dialStation?.name;
+  const dialFreq = dialStation?.freqMhz;
+  useEffect(() => {
+    // A seek can finish here, in another tab, or while reviewing a clip.
+    // Select its confirmed frequency once, never on every telemetry update.
+    if (!dialId || !dialName || !dialFreq) return;
+    const manual = buildCustomStation({ ...DEFAULT_DRAFT, freqMhz: String(dialFreq), name: dialName });
+    setTransientStation({ ...manual, id: dialId, description: "Manual tuning · not saved" });
+    setSelectedId(dialId);
+  }, [dialId, dialName, dialFreq]);
+
   const actualPlayingId = useMemo(
     () =>
       !isFmModule || !fmSession
         ? null
-        :
+        : dialId ??
       resolvePlayingStationId(visible, hardware?.activeStream ?? null)
       ?? resolvePlayingStationId(allStations, hardware?.activeStream ?? null)
       ?? resolvePlayingStationId(knownStations, hardware?.activeStream ?? null),
-    [allStations, fmSession, hardware?.activeStream, isFmModule, knownStations, visible],
+    [allStations, dialId, fmSession, hardware?.activeStream, isFmModule, knownStations, visible],
   );
   const pendingPlayingId = useMemo(
     () =>
@@ -1160,7 +1179,8 @@ export function Dashboard({
 
   const selected = !isFmModule
     ? null
-    : visible.find((station) => station.id === selectedId) ||
+    : (transientStation?.id === selectedId && selectedId.startsWith("dial:") ? transientStation : null) ||
+      visible.find((station) => station.id === selectedId) ||
       visible[0] ||
       allStations.find((station) => station.id === selectedId) ||
       knownStations.find((station) => station.id === selectedId) ||
@@ -1332,6 +1352,23 @@ export function Dashboard({
     }
   }
 
+  async function tuneDial(hz: number) {
+    const station = visible.find((s) => Math.round(s.freqMhz * 1e6) === hz);
+    if (station) return startListening(station);
+    const frequency = dialText(hz);
+    const manual = buildCustomStation({ ...DEFAULT_DRAFT, freqMhz: frequency, name: `FM ${frequency}` });
+    manual.id = `dial:${hz}`;
+    manual.description = "Manual tuning · not saved";
+    setTransientStation(manual);
+    await startListening(manual);
+  }
+
+  async function seekFm(seek: -1 | 0 | 1) {
+    setStreamError("");
+    try { await updateSession({ seek }); }
+    catch (error) { setStreamError(error instanceof Error ? error.message : "Could not search FM."); }
+  }
+
   function handleAddPreset(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const freq = parseFrequencyMhz(draft.freqMhz);
@@ -1415,14 +1452,17 @@ export function Dashboard({
 
   const hasFilters =
     query.trim().length > 0 || activeRegion !== "all" || activeCountry !== "all" || activeCity !== "all";
-  const telemetry = hardware?.activeStream?.telemetry ?? null;
+  const telemetry = fmQuality && fmQuality.levelDbfs !== null ? fmSession?.telemetry : null;
+  const activeFreqHz = isFmModule && fmSession?.activeStation
+    ? Math.round(fmSession.activeStation.freqMhz * 1e6) : null;
+  const activeName = fmSession?.activeStation?.name ?? "FM";
   const fmSpectrumMarkers = useMemo(() => {
-    const activeFreqHz =
-      isFmModule && hardware?.activeStream?.demodMode === "wfm"
-        ? hardware.activeStream.freqHz
-        : null;
-    return buildFmSpectrumMarkers(visible, activeFreqHz, actualPlayingId);
-  }, [actualPlayingId, hardware?.activeStream, isFmModule, visible]);
+    const markers = buildFmSpectrumMarkers(visible, activeFreqHz, actualPlayingId);
+    if (activeFreqHz && !markers.some((m) => m.freqHz === activeFreqHz)) {
+      markers.push({ freqHz: activeFreqHz, label: activeName, tone: "accent" });
+    }
+    return markers;
+  }, [actualPlayingId, activeFreqHz, activeName, visible]);
   const hardwareMeta = hwTone(hardware?.state ?? "unknown");
   const locationLabel = appLocation.configured
     ? buildCatalogScopeLabel(appLocation.catalogScope)
@@ -1495,7 +1535,7 @@ export function Dashboard({
   const activeCountryLoading =
     activeCountry !== "all" && !activeCountryData && loadingCountryId === activeCountry;
   const shouldShowSelectCountryState =
-    isFmModule && activeCountry === "all" && customStations.length === 0;
+    isFmModule && activeCountry === "all" && customStations.length === 0 && !transientStation;
   const fmPhase =
     isFmModule && hardware?.activeStream?.demodMode === "wfm"
       ? hardware.activeStream.phase
@@ -1911,24 +1951,8 @@ export function Dashboard({
           </RadioWorkspacePanel>
 
           <RadioWorkspaceMain>
-            <div className="flex shrink-0 items-center justify-between border-b border-white/8 px-4 py-2.5">
-              <div>
-                <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
-                  FM Broadcast
-                </span>
-                {activeCountrySummary ? (
-                  <p className="mt-1 font-mono text-[10px] text-[var(--muted)]">
-                    {activeCountrySummary.name} shard
-                    {activeCountryLoading ? " · loading..." : ""}
-                  </p>
-                ) : null}
-              </div>
-              <span className="font-mono text-[10px] text-[var(--muted)]">
-                {activeCountrySummary
-                  ? `${formatCount(allStations.length)} loaded`
-                  : `${formatCount(customStations.length)} custom`}
-              </span>
-            </div>
+            <FmDial session={fmSession} selected={selected} catalog={visible} favorites={favorites}
+              onTune={tuneDial} onSeek={seekFm} error={streamError} />
 
             {shouldShowSelectCountryState ? (
               <div className="flex flex-1 items-center justify-center p-8 text-center">
@@ -1969,7 +1993,7 @@ export function Dashboard({
                 </p>
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto" ref={listRef}>
+              <div className="flex-1 overflow-y-auto" aria-label="FM stations" ref={listRef}>
                 <div style={{ height: topSpacerHeight }} />
                 {windowedStations.map((station) => {
                   const isSelected = selected?.id === station.id;
@@ -2001,7 +2025,7 @@ export function Dashboard({
                               : "text-[var(--muted-strong)]",
                         )}
                       >
-                        {station.freqMhz.toFixed(1)}
+                        {Number(station.freqMhz.toFixed(6))}
                       </span>
 
                       <div className="min-w-0 flex-1">
@@ -2061,7 +2085,7 @@ export function Dashboard({
                         {isPending ? <Spinner /> : isPlaying ? <RadioIcon name="stop" /> : <RadioIcon name="play" />}
                       </button>
 
-                      {!station.curated ? (
+                      {!station.curated && !station.id.startsWith("dial:") ? (
                         <button
                           className="shrink-0 rounded-full border border-rose-400/20 px-2 py-1 font-mono text-[9px] text-rose-300 opacity-0 transition hover:bg-rose-400/10 group-hover:opacity-100"
                           onClick={(event) => {
@@ -2083,6 +2107,8 @@ export function Dashboard({
             <SpectrumDock
               expectedDemodMode="wfm"
               expectedOwner="audio"
+              quality={fmQuality}
+              simulated={hardware?.product === "HackRF Simulator"}
               markers={fmSpectrumMarkers}
               moduleId="fm"
               profile="wfm"
@@ -2107,7 +2133,7 @@ export function Dashboard({
                     </div>
                     <div className="shrink-0 rounded border border-white/[0.07] bg-black/20 px-3 py-2 text-right">
                       <p className="font-mono text-2xl font-bold tabular-nums leading-none text-[var(--foreground)]">
-                        {selected.freqMhz.toFixed(1)}
+                        {Number(selected.freqMhz.toFixed(6))}
                       </p>
                       <p className="mt-0.5 font-mono text-[10px] text-[var(--muted)]">MHz</p>
                     </div>
@@ -2157,6 +2183,7 @@ export function Dashboard({
                     </div>
                     <input
                       className="rf-slider w-full"
+                      aria-label="FM LNA gain"
                       max={40}
                       min={0}
                       step={8}
@@ -2182,6 +2209,7 @@ export function Dashboard({
                     </div>
                     <input
                       className="rf-slider w-full"
+                      aria-label="FM VGA gain"
                       max={62}
                       min={0}
                       step={2}
@@ -2199,7 +2227,7 @@ export function Dashboard({
                   <label className="block space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--muted-strong)]">
-                        Volume
+                        Audio gain
                       </span>
                       <span className="font-mono text-[11px] tabular-nums text-[var(--foreground)]">
                         {controls.audioGain.toFixed(1)}x
@@ -2220,6 +2248,8 @@ export function Dashboard({
                       }
                     />
                   </label>
+                  <FmGains session={fmSession} quality={fmQuality} draft={controls} onChange={setControls}
+                    onApply={() => updateSession({ controls })} />
                 </div>
 
                 <div className="space-y-3 p-5">

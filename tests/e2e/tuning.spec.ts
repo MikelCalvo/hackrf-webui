@@ -34,7 +34,7 @@ for (const [module, frequency, hz] of [
       if (module === "fm") {
         await page.getByRole("button", { name: /add preset/i }).click();
         await page.getByPlaceholder(/Freq MHz/).fill(frequency);
-        await page.locator("form button[type=button]").click();
+        await page.getByRole("button", { name: "Tune FM frequency", exact: true }).click();
       } else {
         await page.getByLabel(/manual frequency/i).fill(frequency);
         await page.getByRole("button", { name: /Tune$/i }).click();

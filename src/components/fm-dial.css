@@ -1,0 +1,60 @@
+/* 2 MHz instrument scale; the catalog below remains independently scrollable. */
+.fm-dial {
+  flex: none;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #0b1828, #060e18);
+  color: var(--muted);
+  font: 11px var(--font-mono);
+  container-type: inline-size;
+}
+.fm-dial-heading, .fm-dial-controls { display: flex; align-items: center; gap: .5rem; padding: 5px 12px; }
+.fm-dial-heading > span { text-transform: uppercase; letter-spacing: .13em; font-size: 10px; white-space: nowrap; }
+.fm-dial-heading strong { color: var(--foreground); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fm-dial-heading select { margin-left: auto; color: var(--muted-strong); min-height: 28px; background: #0c1928; border: 1px solid var(--line); padding-inline: 5px; border-radius: 5px; }
+.fm-dial-controls { justify-content: center; padding-block: 0 5px; }
+.fm-dial button, .fm-gains button {
+  display:inline-flex; justify-content: center; align-items:center; min-height: 38px; min-width: 38px;
+  border-radius: 6px; border: 1px solid var(--line); background: #ffffff06; color: var(--muted-strong);
+}
+.fm-dial button[disabled], .fm-gains button:disabled { opacity: .46; cursor: default; }
+.fm-dial .fm-tune, .fm-gains .fm-apply { border-color: #57d7ff70; background: var(--accent-soft); color: var(--accent); padding-inline: .75rem; }
+.fm-dial button:hover:not(:disabled), .fm-gains button:hover:not(:disabled) { color: var(--foreground); border-color: var(--accent); }
+.fm-readout { display: flex; gap: .35rem; align-items: baseline; min-width: 0; }
+.fm-readout input { font: 600 clamp(18px, 5cqw, 32px) var(--font-mono); width: 7ch; min-width: 0; color: var(--accent); text-align: center; font-variant-numeric: tabular-nums; }
+.fm-readout input:focus { background: #0004; }
+.fm-scale { height: 45px; position: relative; overflow: hidden; touch-action: pan-y; cursor: ew-resize; user-select: none; background: linear-gradient(90deg, #03081299, #57d7ff0b 50%, #03081299); }
+.fm-scale:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.fm-scale i, .fm-scale b, .fm-scale em { position: absolute; pointer-events: none; }
+.fm-scale i { bottom: 0; width: 1px; height: 7px; background: #62809e88; }
+.fm-scale i[data-medium=true] { height: 13px; background: #8098ae; }
+.fm-scale i[data-major=true] { height: 20px; background: #bfd0dc; }
+.fm-scale i span { position: absolute; top: -21px; transform: translateX(-50%); font-style: normal; }
+.fm-scale b { background: var(--highlight); width: 4px; height: 4px; border-radius: 50%; bottom: 16px; transform: translateX(-50%); }
+.fm-scale b[data-favorite=true] { background: #ffd177; width: 7px; height: 7px; transform: translateX(-50%) rotate(45deg); border-radius: 1px; }
+.fm-scale em { left: 50%; width: 2px; bottom: 0; height: 27px; background: var(--accent); box-shadow: 0 0 8px #57d7ffac; }
+.fm-scale em::before { content: ""; position: absolute; left: -4px; top: -2px; border: 5px solid transparent; border-top-color: var(--accent); }
+.fm-dial-note { padding: .35rem .7rem; color: #fed695; }
+.fm-gains { display: grid; gap: .55rem; font-size: 12px; color: var(--muted); }
+.fm-gains button { padding: .35rem .6rem; min-height: 32px; }
+.fm-gains input { flex: 1; min-width: 0; padding: .35rem; border: 1px solid var(--line); border-radius: 5px; }
+.fm-gains summary { cursor: pointer; color: var(--muted-strong); }
+.fm-gains p { padding-block-start: .4rem; }
+.fm-meter { display: flex; gap: .5rem 1rem; flex-wrap: wrap; font: 10px var(--font-mono); padding: 5px 14px; color: var(--muted); border-top: 1px solid var(--line); }
+.fm-meter b { font-weight: 500; color: var(--highlight); }
+.fm-meter [data-warning=true] { color: #ffb585; }
+@container (width < 490px) {
+  .fm-dial-controls { gap: 4px; padding-inline: 5px; }
+  .fm-dial .fm-tune { padding-inline: 7px; }
+  .fm-readout { gap: 1px; }
+  .fm-readout span { font-size: 9px; }
+  .fm-dial-heading { gap: 7px; padding-inline: 8px; }
+}
+@container (width < 340px) {
+  .fm-readout span { display: none; }
+  .fm-dial button { min-width: 33px; }
+}
+@media (max-height: 540px) {
+  .radio-workspace__main:has(.fm-dial) { overflow-y: auto; }
+  .radio-workspace__main:has(.fm-dial) > .overflow-y-auto { min-height: 108px; }
+}
