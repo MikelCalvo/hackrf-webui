@@ -206,6 +206,20 @@ test("passive history requires reception and excludes stale RDS, free text and a
   assert.match(current().scanMessage!, /history/i);
 });
 
+test("moving receiver area on the same station needs fresh RDS confirmation", async (t) => {
+  const { update, tick, current, write } = await setup(t);
+  write(group().repeat(2)); tick();
+  assert.equal(current().rds?.pi, "E123");
+  const site = { key: "city:test", label: "Other" };
+  await update({ station: origin, site });
+  assert.deepEqual(current().site, site);
+  assert.equal(current().rds, null);
+  write(group()); tick();
+  assert.equal(observations.length, 1);
+  write(group()); tick();
+  assert.deepEqual(observations[1].site, site);
+});
+
 test("two-phase survey keeps the origin, rechecks candidates, and resumes only after a restore ACK", async (t) => {
   const { current, update, tick, write, events } = await setup(t);
   const { commands } = drivers.get(0)!;

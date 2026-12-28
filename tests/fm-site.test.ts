@@ -31,6 +31,11 @@ test("FM tunes carry a coarse site, not arbitrary fields or receiver evidence", 
     assert.equal(create({ ...tune, site: value }).ok, false);
     assert.equal(patch({ site: value, station }, fm).ok, false);
   }
+  for (const precise of [
+    { key: "grid:41.234567,-3.456789", label: "Area" },
+    { key: "city:es-bilbao", label: "41.234567, -3.456789" },
+    { key: "city:41.234567,-3.456789", label: "Area" },
+  ]) assert.equal(create({ ...tune, site: precise }).ok, false);
   assert.equal(patch({ site }, fm).ok, false);
   assert.equal(patch({ site, controls }, { module: "pmr" }).ok, false);
 });
