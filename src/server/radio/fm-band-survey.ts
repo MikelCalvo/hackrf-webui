@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { FmRds } from "@/lib/fm-rds";
 import type { FmObservation, FmScan, FmScanProgress, FmSite } from "@/lib/fm-survey";
 import { estimateFmQuality, FM_SCAN_CENTERS, fmCandidates, hasCenteredFmSignal } from "@/lib/reception-quality";
 import type { SpectrumFrame, StreamSessionSnapshot } from "@/lib/types";
@@ -18,7 +17,7 @@ export class FmEvidence {
     this.frames = [...this.frames.slice(-2), frame];
   }
 
-  sample(freqHz: number, rds: FmRds | null, now: number): FmObservation | null {
+  sample(freqHz: number, rds: ReturnType<typeof hackrfService.getReportedWfmRds>, now: number): FmObservation | null {
     const recent = this.frames.slice(-2);
     if (recent.length < 2 || !hasCenteredFmSignal(recent, freqHz, now)) return null;
     // A modulated neighbour can look centered in a short FFT snapshot.
@@ -129,7 +128,7 @@ export class FmBandSurvey {
     if (this.stage === "sweep") {
       for (const candidate of fmCandidates(frames, hz, now)) this.candidates.add(candidate);
     } else {
-      const decoded = hackrfService.getWfmSurveyRds(this.streamId, hz);
+      const decoded = hackrfService.getReportedWfmRds(this.streamId, frame, true);
       const sample = this.evidence.sample(hz, decoded, now);
       // Give a weak multiplex more than one PS cycle. A frequency with
       // no traffic still has a finite dwell and never gets a guessed PI.

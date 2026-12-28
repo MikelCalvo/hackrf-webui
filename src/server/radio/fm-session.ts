@@ -592,7 +592,8 @@ export class FmSession {
       this.activeStation.id.startsWith("seek:")) return;
     const now = Date.now();
     this.evidence.add(this.spectrum, stream.freqHz, now);
-    const sample = this.evidence.sample(stream.freqHz, this.rds ?? null, now);
+    const reported = hackrfService.getReportedWfmRds(stream.id, this.spectrum, false);
+    const sample = this.evidence.sample(stream.freqHz, reported, now);
     if (!sample) return;
     const identity = JSON.stringify([sample.pi, sample.ps, sample.alternativeFrequenciesHz]);
     const previous = this.lastReading;

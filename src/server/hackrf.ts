@@ -121,8 +121,12 @@ type ActiveStreamBase = {
   captureContext: StreamCaptureContext | null;
 };
 
+type ObservedRds = Pick<FmRds, "freqHz" | "updatedAt" | "pi" | "ps" | "alternativeFrequenciesHz">;
+
 type NativeRdsState = {
   decoder: FmRdsDecoder;
+  reportPending: boolean;
+  reported: { frame: SpectrumFrame; fields: ObservedRds } | null;
   epoch: number;
   suspended: boolean;
   survey: boolean;
@@ -150,6 +154,8 @@ type ActiveStream = NativeActiveStream | SimulatedActiveStream;
 function resetRds(stream: ActiveStream): void {
   if (stream.source === "native" && stream.rds) {
     stream.rds.epoch++;
+    stream.rds.reportPending = false;
+    stream.rds.reported = null;
     stream.rds.decoder.reset();
   }
 }
@@ -522,6 +528,15 @@ class HackRFService {
     return listeningRds(active, true)?.decoder.snapshot(freqHz, Date.now()) ?? null;
   }
 
+  // Private to the session. A later live group must not borrow the offset
+  // of a previous report, even when both arrived in the same millisecond.
+  getReportedWfmRds(streamId: string, frame: SpectrumFrame | null, survey: boolean): ObservedRds | null {
+    const active = this.activeStream;
+    if (!active || active.session.id !== streamId || active.session.freqHz !== frame?.centerFreqHz) return null;
+    const report = listeningRds(active, survey)?.reported;
+    return report && report.frame === frame ? report.fields : null;
+  }
+
   // A seek can start and end at the origin without ever issuing a native command.
   suspendWfmRds(streamId: string | null, suspended: boolean): void {
     const active = this.activeStream;
@@ -749,6 +764,7 @@ class HackRFService {
       source: "native",
       rds: mode === "wfm" ? {
         decoder: new FmRdsDecoder(), epoch: 0, suspended: false, survey: false,
+        reportPending: false, reported: null,
         disconnected: observation.link.state === "disconnected", stopping: false,
       } : null,
       session,
@@ -1077,6 +1093,7 @@ class HackRFService {
           if (active && rds && freqHz >= FM_LOW && freqHz <= FM_HIGH && freqHz === active.session.freqHz &&
             (!hadPartialLine || index !== 0 || bufferRdsEpoch === rds.epoch)) {
             rds.decoder.ingest(group[2].split(",").map((word) => Number.parseInt(word, 16)), Date.now());
+            rds.reportPending = true;
           }
           continue;
         }
@@ -1097,6 +1114,20 @@ class HackRFService {
         const spectrum = parseSpectrumFrameLine(line);
         if (spectrum && this.activeStream?.session.id === sessionId) {
           this.activeStream.spectrum = spectrum;
+          const active = source();
+          const rds = active && (listeningRds(active) ?? listeningRds(active, true));
+          if (active && rds) {
+            rds.reported = null;
+            if (rds.reportPending && spectrum.centerFreqHz === active.session.freqHz &&
+              spectrum.wfmOffsetHz !== undefined) {
+              const decoded = rds.decoder.snapshot(spectrum.centerFreqHz, Date.now());
+              if (decoded) {
+                const { freqHz, updatedAt, pi, ps, alternativeFrequenciesHz } = decoded;
+                rds.reported = { frame: spectrum, fields: { freqHz, updatedAt, pi, ps, alternativeFrequenciesHz } };
+              }
+            }
+            rds.reportPending = false;
+          }
           continue;
         }
 
