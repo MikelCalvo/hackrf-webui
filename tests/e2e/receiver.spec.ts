@@ -252,6 +252,175 @@ for (const blocked of ["getItem", "setItem"] as const) {
   });
 }
 
+async function failListeningStorageOnDemand(page: Page) {
+  await page.addInitScript((key) => {
+    let blocked: "getItem" | "setItem" | null = null;
+    window.addEventListener("test-listening-storage", (event) => { blocked = (event as CustomEvent<typeof blocked>).detail; });
+    const { getItem, setItem } = Storage.prototype;
+    Storage.prototype.getItem = function (name) {
+      if (name === key && blocked === "getItem") throw new DOMException("Storage is unavailable", "SecurityError");
+      return getItem.call(this, name);
+    };
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key && blocked === "setItem") throw new DOMException("Storage is unavailable", "QuotaExceededError");
+      return setItem.call(this, name, value);
+    };
+  }, listeningPrefsKey);
+  return (blocked: "getItem" | "setItem" | null) => page.evaluate((detail) => {
+    window.dispatchEvent(new CustomEvent("test-listening-storage", { detail }));
+  }, blocked);
+}
+
+const storedListeningPreferences = (page: Page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null"), listeningPrefsKey);
+
+async function tuneListeningTestFm(page: Page) {
+  await page.getByRole("textbox", { name: "Dial frequency in MHz" }).fill("99.9");
+  await page.getByRole("button", { name: "Tune dial" }).click();
+  await expect(page.getByRole("region", activeBar)).toContainText("99.9 MHz");
+}
+
+test("FM stays muted when setItem recovers before a volume edit", async ({ page }) => {
+  const block = await failListeningStorageOnDemand(page);
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, "AudioWorkletNode");
+    Reflect.deleteProperty(window, "MediaSource");
+  });
+  const wav = Buffer.from(encodeWavPcm16([Int16Array.from({ length: 240_000 }, (_, i) => Math.round(6000 * Math.sin(i / 4)))], 8000));
+  await page.route("**/api/radio/sessions/*/audio*", (route) => route.fulfill({ contentType: "audio/wav", body: wav }));
+  await page.goto("/fm");
+  await tuneListeningTestFm(page);
+  const bar = page.getByRole("region", activeBar);
+  const player = bar.locator("audio[src]");
+  const volume = bar.getByRole("slider", { name: "Receiver volume" });
+  const mute = bar.getByRole("button", { name: "Mute receiver", exact: true });
+  const unmute = bar.getByRole("button", { name: "Unmute receiver", exact: true });
+  const mediaState = () => page.evaluate(() => navigator.mediaSession.playbackState);
+
+  await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.1);
+  await expect(player).toHaveJSProperty("muted", false);
+  await expect.poll(mediaState).toBe("playing");
+  expect(await storedListeningPreferences(page)).toBeNull();
+
+  await block("setItem");
+  await mute.click();
+  await expect(unmute).toBeFocused();
+  await expect(player).toHaveJSProperty("muted", true);
+  await expect.poll(mediaState).toBe("paused");
+  expect(await storedListeningPreferences(page)).toBeNull();
+
+  await block(null);
+  await volume.focus();
+  await volume.fill("0.42");
+  await expect(player).toHaveJSProperty("volume", 0.42);
+  await expect(player, "changing volume must not reopen the audio output").toHaveJSProperty("muted", true);
+  await expect(volume).toBeFocused();
+  await expect.poll(mediaState).toBe("paused");
+  expect(await storedListeningPreferences(page)).toEqual({ fm: { volume: 0.42, muted: true, eq: "flat" } });
+
+  await unmute.click();
+  await expect(player).toHaveJSProperty("muted", false);
+  await expect(player).toHaveJSProperty("volume", 0.42);
+  await expect.poll(mediaState).toBe("playing");
+  expect(await storedListeningPreferences(page)).toEqual({ fm: { volume: 0.42, muted: false, eq: "flat" } });
+});
+
+test("receiver keeps cached audio during getItem failure and merges pending volume on recovery", async ({ page, context }) => {
+  const block = await failListeningStorageOnDemand(page);
+  await page.goto("/pmr");
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  const bar = page.getByRole("region", activeBar);
+  const volume = bar.getByRole("slider", { name: "Receiver volume" });
+  const eq = bar.getByLabel("Equalizer");
+  const unmute = bar.getByRole("button", { name: "Unmute receiver", exact: true });
+  await bar.getByRole("button", { name: "Audio settings" }).click();
+  await volume.fill("0.74");
+  await eq.selectOption("voice");
+  await bar.getByRole("button", { name: "Mute receiver", exact: true }).click();
+
+  const peer = await context.newPage();
+  await peer.goto("/pmr");
+  const remote = peer.getByRole("region", activeBar);
+  await remote.getByRole("button", { name: "Audio settings" }).click();
+  await remote.getByLabel("Equalizer").selectOption("music");
+  const persisted = { pmr: { volume: 0.74, muted: true, eq: "music" } };
+  expect(await storedListeningPreferences(peer)).toEqual(persisted);
+
+  await block("getItem");
+  await volume.fill("0.42");
+  await expect(volume).toHaveValue("0.42");
+  await expect(eq).toHaveValue("voice");
+  await expect(unmute).toBeVisible();
+  expect(await storedListeningPreferences(peer), "a failed read must not overwrite newer storage").toEqual(persisted);
+
+  await block(null);
+  await unmute.click();
+  expect(await storedListeningPreferences(peer)).toEqual({ pmr: { volume: 0.42, muted: false, eq: "music" } });
+  await expect(volume).toHaveValue("0.42");
+  await expect(eq).toHaveValue("music");
+});
+
+test("recovering receiver storage flushes pending edits across modules without replaying saved patches", async ({ page, context }) => {
+  const block = await failListeningStorageOnDemand(page);
+  await page.goto("/pmr");
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  const bar = page.getByRole("region", activeBar);
+  const volume = bar.getByRole("slider", { name: "Receiver volume" });
+  const eq = bar.getByLabel("Equalizer");
+  await volume.fill("0.9");
+  await bar.getByRole("button", { name: "Audio settings" }).click();
+  await expect(eq).toHaveValue("flat");
+
+  const peer = await context.newPage();
+  await peer.goto("/pmr");
+  const remote = peer.getByRole("region", activeBar);
+  const remoteVolume = remote.getByRole("slider", { name: "Receiver volume" });
+  const remoteSettings = remote.getByRole("button", { name: "Audio settings" });
+  await remoteSettings.click();
+  await remote.getByLabel("Equalizer").selectOption("voice");
+  expect(await storedListeningPreferences(peer)).toEqual({ pmr: { volume: 0.9, muted: false, eq: "voice" } });
+
+  await block("setItem");
+  await volume.fill("0.63");
+  await expect(volume).toHaveValue("0.63");
+  await expect.soft(eq, "a failed write must still use the successful fresh read").toHaveValue("voice", { timeout: 1000 });
+  await remote.getByRole("button", { name: "Mute receiver", exact: true }).click();
+  expect(await storedListeningPreferences(peer)).toEqual({ pmr: { volume: 0.9, muted: true, eq: "voice" } });
+  await bar.getByRole("button", { name: "Stop receiver" }).click();
+  await expect(remote).toHaveCount(0);
+
+  await page.locator('nav a[href="/fm"]').click();
+  await tuneListeningTestFm(page);
+  await bar.getByRole("button", { name: "Audio settings" }).click();
+  await eq.selectOption("music");
+  await expect(eq).toHaveValue("music");
+  await expect(remote).toContainText("99.9 MHz");
+  await remoteVolume.fill("0.8");
+  expect(await storedListeningPreferences(peer)).toEqual({
+    fm: { volume: 0.8, muted: false, eq: "flat" }, pmr: { volume: 0.9, muted: true, eq: "voice" },
+  });
+
+  await block(null);
+  await bar.getByRole("button", { name: "Mute receiver", exact: true }).click();
+  expect(await storedListeningPreferences(peer)).toEqual({
+    fm: { volume: 0.8, muted: true, eq: "music" }, pmr: { volume: 0.63, muted: true, eq: "voice" },
+  });
+
+  // Once saved, the old PMR volume is no longer a local edit to retry.
+  await remote.getByRole("button", { name: "Stop receiver" }).click();
+  await expect(bar).toHaveCount(0);
+  await peer.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  await remoteVolume.fill("0.53");
+  await expect(bar).toContainText("446.00625 MHz");
+  await bar.getByRole("button", { name: "Unmute receiver", exact: true }).click();
+  expect(await storedListeningPreferences(peer)).toEqual({
+    fm: { volume: 0.8, muted: true, eq: "music" }, pmr: { volume: 0.53, muted: false, eq: "voice" },
+  });
+
+  await page.reload();
+  await expect(volume).toHaveValue("0.53");
+  await expect(bar.getByRole("button", { name: "Mute receiver", exact: true })).toBeVisible();
+});
+
 test("autoplay refusal leaves an explicit local resume without replacing the RF session", async ({ page, request }) => {
   await page.addInitScript(() => {
     const play = HTMLMediaElement.prototype.play;

@@ -242,6 +242,16 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
 }
 
 type ReceiverView = { session: RadioSessionSnapshot | null; rejection: string };
+type PendingPreferences = Partial<Record<RadioSessionModule, Partial<ListeningPreference>>>;
+
+/** Local edits that storage has not accepted yet, over the last stored values. */
+function withPending(stored: ListeningPreferences, pending: PendingPreferences): ListeningPreferences {
+  const next = { ...stored };
+  for (const id of Object.keys(pending) as RadioSessionModule[]) {
+    next[id] = { ...listeningPreference(stored, id), ...pending[id] };
+  }
+  return next;
+}
 
 // Keep a rejected tune visible across telemetry only while the same station
 // is still playing. A retry in another tab only reaches us via SSE or polling.
@@ -257,27 +267,28 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   const [{ session, rejection }, setView] = useState<ReceiverView>({ session: null, rejection: "" });
   const [offline, setOffline] = useState(false);
   const [preferences, setPreferences] = useState<ListeningPreferences>({});
-  const preferencesRef = useRef<ListeningPreferences>({});
+  const storedRef = useRef<ListeningPreferences>({});
+  const pendingRef = useRef<PendingPreferences>({});
   const preference = listeningPreference(preferences, session?.module);
   const activeModule = session?.module;
   useEffect(() => {
-    try { preferencesRef.current = parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY)); }
+    try { storedRef.current = parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY)); }
     catch { /* Listening still works without storage. */ }
-    setPreferences(preferencesRef.current);
+    setPreferences(withPending(storedRef.current, pendingRef.current));
   }, []);
   const changePreference = useCallback((patch: Partial<ListeningPreference>) => {
     if (!activeModule) return;
-    const merge = (base: ListeningPreferences): ListeningPreferences => ({
-      ...base, [activeModule]: { ...listeningPreference(base, activeModule), ...patch },
-    });
-    let next: ListeningPreferences;
+    const pending = { ...pendingRef.current, [activeModule]: { ...pendingRef.current[activeModule], ...patch } };
+    pendingRef.current = pending;
     try {
       // A different tab may have edited other fields since our last read.
-      next = merge(parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY)));
+      storedRef.current = parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY));
+      const next = withPending(storedRef.current, pending);
       localStorage.setItem(LISTENING_PREFS_KEY, JSON.stringify(next));
-    } catch { next = merge(preferencesRef.current); }
-    preferencesRef.current = next;
-    setPreferences(next);
+      storedRef.current = next;
+      pendingRef.current = {};
+    } catch { /* Keep unsaved fields until a later write succeeds. */ }
+    setPreferences(withPending(storedRef.current, pendingRef.current));
   }, [activeModule]);
   const setMuted = useCallback((muted: boolean) => changePreference({ muted }), [changePreference]);
   const { ownsOutput, claimOutput, release, outputGate } = useReceiverAudioFocus();
