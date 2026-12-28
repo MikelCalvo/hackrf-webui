@@ -209,6 +209,10 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
     const onEvent = (e: MessageEvent) => {
       const event: RadioSessionEvent = JSON.parse(e.data);
       accept(event.snapshot);
+      if (event.type === "session-error" && event.sessionId === id
+        && event.snapshot.kind === "fm" && event.snapshot.state === "active") {
+        setNotice(event.message);
+      }
       for (const listener of listeners.current) listener(event);
     };
     source.addEventListener("activity", onEvent);

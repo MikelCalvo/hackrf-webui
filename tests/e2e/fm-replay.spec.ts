@@ -241,6 +241,57 @@ test("FM replay rewinds, pauses, saves a clip and returns to live without touchi
   await expect(bar).toHaveCount(0);
 });
 
+test("FM restores live sound and reports the rejected target before a retry", async ({ page, request }) => {
+  const broadcast = execFileSync("ffmpeg", ["-v", "error", "-i", "pipe:0", "-ar", "48000", "-f", "mp3",
+    "-b:a", "128k", "-flush_packets", "1", "pipe:1"], { input: chirpWav(20) });
+  await page.route("**/api/radio/sessions/*/audio*", (route) =>
+    route.fulfill({ status: 200, contentType: "audio/mpeg", body: broadcast }));
+  // The simulator always accepts tuning. Isolate a rejected PATCH at the browser
+  // boundary; fm-retune.test.ts drives the actual RETUNE_FAILED telemetry parser.
+  await page.addInitScript(() => {
+    const NativeSource = window.EventSource;
+    window.EventSource = class extends NativeSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        if (String(url).includes("/api/radio/sessions/")) {
+          window.addEventListener("retune-rejected", (event) => {
+            this.dispatchEvent(new MessageEvent("session-error", { data: (event as CustomEvent).detail }));
+          });
+        }
+      }
+    };
+  });
+  await page.goto("/fm");
+  await tuneFm(page, "99.9");
+  const bar = page.getByRole("region", { name: "Active receiver" });
+  const replay = bar.getByRole("group", { name: "FM replay" });
+  await expect(replay).toBeVisible();
+  await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
+  const [original] = (await (await request.get(endpoint)).json()).sessions;
+  const url = `${endpoint}/${original.id}`;
+  await page.route(`**${url}`, (route) => route.fulfill({ json: {
+    ...original, pendingStation: route.request().postDataJSON().station, state: "tuning",
+    updatedAt: new Date(Date.now() + 10_000).toISOString(),
+  } }), { times: 1 });
+  await tuneFm(page, "100.5");
+  await expect(bar).toContainText("100.5 MHz");
+  await expect(replay).toHaveCount(0);
+  const message = "Could not tune to 100.5 MHz. Still listening at 99.9 MHz.";
+  await page.evaluate((detail) => window.dispatchEvent(new CustomEvent("retune-rejected", { detail })),
+    JSON.stringify({ type: "session-error", sessionId: original.id, message,
+      snapshot: { ...original, message, updatedAt: new Date(Date.now() + 11_000).toISOString() } }));
+  await expect(bar).toContainText("99.9 MHz");
+  await expect(replay.getByRole("status")).toHaveText("LIVE");
+  await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
+  await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+  await tuneFm(page, "100.5");
+  await expect(bar).toContainText("100.5 MHz");
+  await expect(replay.getByRole("status")).toHaveText("LIVE");
+  await expect(page.getByText(message)).toHaveCount(0);
+  const [retried] = (await (await request.get(endpoint)).json()).sessions;
+  expect(retried).toMatchObject({ id: original.id, streamId: original.streamId, activeStation: { freqMhz: 100.5 } });
+});
+
 test("FM stays audible with the plain player when the browser cannot buffer audio", async ({ page }) => {
   await page.addInitScript(() => {
     delete (window as unknown as Record<string, unknown>).AudioWorkletNode;
