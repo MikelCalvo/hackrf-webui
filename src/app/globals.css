@@ -6,14 +6,14 @@
   --panel: rgba(9, 16, 28, 0.84);
   --panel-strong: rgba(10, 18, 31, 0.94);
   --panel-soft: rgba(15, 24, 38, 0.72);
-  --line: rgba(119, 163, 211, 0.14);
+  --line: rgba(119, 163, 211, 0.18);
   --line-strong: rgba(119, 163, 211, 0.28);
   --accent: #57d7ff;
   --accent-strong: #1d97c6;
   --accent-soft: rgba(87, 215, 255, 0.16);
   --highlight: #3dd9b8;
   --highlight-soft: rgba(61, 217, 184, 0.16);
-  --muted: #8ea4bb;
+  --muted: #a1b6ca;
   --muted-strong: #c7d6e4;
 }
 
@@ -484,4 +484,66 @@ body:has(.radio-shell) { min-height: 0; height: 100dvh; overflow: hidden; }
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+.module-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  overflow: auto;
+  width: 5rem;
+  padding: .375rem;
+  gap: .25rem;
+  background: #060f1b;
+  border-right: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.module-nav a {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  min-height: 3rem;
+  padding: .625rem 0;
+  font-size: .75rem;
+  line-height: 1.15;
+  font-weight: 600;
+  color: var(--muted-strong);
+  border-radius: .5rem;
+}
+.module-nav small { color: var(--muted); font: 10px/1.2 var(--font-mono, monospace); }
+.module-nav a:hover { background: #ffffff08; }
+.module-nav a[aria-current] { color: var(--accent); background: #123147; box-shadow: inset 3px 0 var(--accent); }
+.module-nav.is-compact { width: 4.25rem; padding-inline: .125rem; }
+.radio-shell :is(.text-\[9px\], .text-\[10px\]) { font-size: 11px; letter-spacing: .045em; }
+.radio-shell .text-\[11px\] { font-size: 12px; }
+.radio-shell :is(.tracking-\[0\.2em\], .tracking-\[0\.18em\], .tracking-\[0\.25em\]) { letter-spacing: .075em; }
+.radio-header :is(button, a) { min-height: 2rem; }
+@media (max-height: 770px), (max-width: 1023px) {
+  .module-nav small { display: none; }
+  .module-nav a { padding-block: .375rem; }
+}
+@media (max-height: 620px) {
+  .module-nav { gap: .125rem; }
+  .module-nav a { min-height: 2.75rem; padding-block: .25rem; }
+}
+@media (max-width: 639px) {
+  .radio-body { flex-direction: column-reverse; }
+  .radio-header { gap: .375rem; padding-inline: .5rem; }
+  .radio-header .hardware-name { min-width: 0; max-width: 36%; padding-inline: .375rem; }
+  .radio-header .location-chip { max-width: 42%; gap: .375rem; padding: 2px .5rem; border-radius: .625rem; }
+  .location-chip span span { max-width: 100%; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+  .radio-header :is(button, a) { justify-content: center; min-width: 40px; min-height: 40px; padding-inline: .4rem; margin: 0; }
+  .radio-header a span:first-child { width: .625rem; height: .625rem; }
+  .module-nav, .module-nav.is-compact {
+    width: 100%; flex-direction: row; overflow-y: hidden; scrollbar-width: none;
+    border-top: 1px solid var(--line); border-right: none; padding: .25rem 0 max(.25rem, env(safe-area-inset-bottom));
+    scroll-padding-right: 4.5rem;
+  }
+  .module-nav a { min-width: 3.625rem; padding: .25rem .4rem; min-height: 3rem; }
+  .module-nav a[aria-current] { box-shadow: inset 0 2px var(--accent); }
+  .module-nav .nav-settings { position: sticky; right: 0; background-color: #0c1929; box-shadow: -4px 0 10px #060f1b; }
+  .module-nav .nav-settings[aria-current] { background-color: #123147; }
 }

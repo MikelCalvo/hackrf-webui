@@ -611,6 +611,7 @@ export function Dashboard({
 }) {
   const { session: fmSession, createSession, stopSession } = useRadioSession("fm");
   const listRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const cacheRef = useRef<Record<string, LoadedCountryCatalog>>({});
   const pendingLoadsRef = useRef<Map<string, Promise<LoadedCountryCatalog | null>>>(
     new Map(),
@@ -676,6 +677,10 @@ export function Dashboard({
   const [receiverSettings, setReceiverSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
   const sidebarSettings = receiverSettings.sidebar;
   const isFmModule = activeModule === "fm";
+
+  useEffect(() => {
+    navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [activeModule, sidebarSettings]);
 
   useEffect(() => {
     if (isAppModuleId(activeModule)) activeModuleRef.current = activeModule;
@@ -1514,19 +1519,19 @@ export function Dashboard({
         />
       ) : null}
 
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-white/8 bg-black/40 px-4 backdrop-blur-sm">
-        <div className="flex items-center gap-2">
+      <header className="radio-header flex h-12 shrink-0 items-center gap-3 border-b border-white/8 bg-black/40 px-4 backdrop-blur-sm">
+        <div className="hidden items-center gap-2 lg:flex">
           <span className="font-mono text-xs font-bold uppercase tracking-[0.3em] text-[var(--accent)]">
             HackRF
           </span>
           <span className="font-mono text-[10px] text-[var(--muted)] opacity-50">webui</span>
         </div>
 
-        <div className="mx-1 h-4 w-px bg-white/10" />
+        <div className="mx-1 hidden h-4 w-px bg-white/10 lg:block" />
 
         <div
           className={cx(
-            "flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold",
+            "hardware-name flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold",
             hardwareMeta.badge,
           )}
         >
@@ -1537,11 +1542,11 @@ export function Dashboard({
               hardwareMeta.pulse && "animate-pulse",
             )}
           />
-          {hardware?.product || "HackRF One"}
+          <span className="truncate">{hardware?.product || "HackRF One"}</span>
         </div>
 
         {hardware?.state === "connected" && hardware.firmware ? (
-          <span className="font-mono text-[10px] text-[var(--muted)]">
+          <span className="hidden font-mono text-xs text-[var(--muted)] lg:inline">
             fw&nbsp;{hardware.firmware}
           </span>
         ) : null}
@@ -1573,14 +1578,14 @@ export function Dashboard({
                   ? "bg-emerald-300"
                   : "animate-pulse bg-white/35",
           )} />
-          Runtime · {runtimeSummaryError ? "Unavailable" : runtimeSummary?.label ?? "Checking"}
+          <span className="hidden sm:inline">Runtime · {runtimeSummaryError ? "Unavailable" : runtimeSummary?.label ?? "Checking"}</span>
         </Link>
 
         <div className="flex-1" />
 
         <button
           className={cx(
-            "mr-3 shrink-0 flex items-center gap-2.5 rounded-full border px-3 py-1.5 transition",
+            "location-chip flex min-w-0 items-center gap-2.5 rounded-full border px-3 py-1.5 transition",
             locationChipTone,
           )}
           onClick={() => setLocationModalOpen(true)}
@@ -1607,6 +1612,7 @@ export function Dashboard({
         <button
           className="ml-1 shrink-0 rounded-full border border-white/8 px-3 py-1.5 font-mono text-[11px] text-[var(--muted)] transition hover:border-white/16 hover:text-[var(--foreground)]"
           onClick={() => void refreshHardware()}
+          aria-label="Refresh hardware status"
           title="Refresh hardware status"
           type="button"
         >
@@ -1614,98 +1620,24 @@ export function Dashboard({
         </button>
       </header>
 
-      <div className="flex flex-1 overflow-hidden">
-        <nav className={cx("flex shrink-0 flex-col border-r border-white/8 bg-black/20 py-2", sidebarSettings.compact ? "w-[54px]" : "w-[70px]")}>
-          {APP_MODULES.filter((module) => module.id === "sigint" && sidebarSettings.visibleModules.includes(module.id)).map((module) => {
-            const isActive = module.live && activeModule === module.id;
-
-            return (
-              <Link
-                key={module.id}
-                className={cx(
-                  "mx-1 mb-2 flex flex-col items-center gap-1 rounded-2xl border px-2 py-3 text-center transition-colors",
-                  isActive
-                    ? "border-cyan-300/28 bg-cyan-300/10 text-cyan-100"
-                    : "border-white/8 text-[var(--muted-strong)] hover:border-white/14 hover:bg-white/[0.03] hover:text-[var(--foreground)]",
-                )}
-                href={module.path}
-                title={`${module.label} · ${module.band}`}
-              >
-                <ModuleIcon id={module.id} />
-                <span className="font-mono text-[11px] font-bold uppercase tracking-[0.1em]">
-                  {module.label}
-                </span>
-                {!sidebarSettings.compact ? (
-                  <span className="font-mono text-[8px] leading-none text-current opacity-70">
-                    {module.band}
-                  </span>
-                ) : null}
-              </Link>
-            );
-          })}
-
-          {APP_MODULES.filter((module) => module.id !== "sigint" && sidebarSettings.visibleModules.includes(module.id)).map((module) => {
-            const isActive = module.live && activeModule === module.id;
-
-            if (!module.live) {
-              return (
-                <button
-                  key={module.id}
-                  className={cx(
-                    "flex flex-col items-center gap-1 px-2 py-3 text-center",
-                    "cursor-not-allowed text-[var(--muted)] opacity-30",
-                  )}
-                  disabled
-                  title={`${module.label} · coming soon`}
-                  type="button"
-                >
-                  <ModuleIcon id={module.id} />
-                  <span className="font-mono text-[11px] font-bold uppercase tracking-[0.1em]">
-                    {module.label}
-                  </span>
-                  <span className="font-mono text-[8px] leading-none text-current opacity-70">
-                    {module.band}
-                  </span>
-                  <span className="font-mono text-[7px] uppercase tracking-wide opacity-60">
-                    soon
-                  </span>
-                </button>
-              );
-            }
-
-            return (
-              <Link
-                key={module.id}
-                className={cx(
-                  "flex flex-col items-center gap-1 px-2 py-3 text-center transition-colors",
-                  isActive
-                    ? "border-r-accent bg-[var(--accent)]/6 text-[var(--accent)]"
-                    : "text-[var(--muted-strong)] hover:bg-white/[0.03] hover:text-[var(--foreground)]",
-                )}
-                href={module.path}
-                title={`${module.label} · ${module.band}`}
-              >
-                <ModuleIcon id={module.id} />
-                <span className="font-mono text-[11px] font-bold uppercase tracking-[0.1em]">
-                  {module.label}
-                </span>
-                {!sidebarSettings.compact ? (
-                  <span className="font-mono text-[8px] leading-none text-current opacity-70">
-                    {module.band}
-                  </span>
-                ) : null}
-              </Link>
-            );
-          })}
+      <div className="radio-body flex min-h-0 flex-1 overflow-hidden">
+        <nav ref={navRef} aria-label="Radio modules" className={cx("module-nav", sidebarSettings.compact && "is-compact")}>
+          {APP_MODULES.filter((item) => sidebarSettings.visibleModules.includes(item.id)).map((item) => (
+            <Link
+              key={item.id}
+              aria-current={activeModule === item.id ? "page" : undefined}
+              href={item.path}
+              title={`${item.label} · ${item.band}`}
+            >
+              <ModuleIcon id={item.id} />
+              <span>{item.label}</span>
+              {!sidebarSettings.compact && <small>{item.band}</small>}
+            </Link>
+          ))}
           <div className="flex-1" />
           <Link
             aria-current={activeModule === "settings" ? "page" : undefined}
-            className={cx(
-              "mx-1 mt-2 flex flex-col items-center gap-1 rounded-xl border px-1 py-2.5 text-center transition-colors",
-              activeModule === "settings"
-                ? "border-cyan-300/28 bg-cyan-300/10 text-cyan-100"
-                : "border-white/8 text-[var(--muted-strong)] hover:border-white/14 hover:bg-white/[0.03] hover:text-[var(--foreground)]",
-            )}
+            className="nav-settings"
             href="/settings"
             title="Settings · persistent receiver preferences"
           >
@@ -1713,7 +1645,7 @@ export function Dashboard({
               <circle cx="8" cy="8" r="2.25" />
               <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06" />
             </svg>
-            <span className="font-mono text-[9px] font-bold uppercase tracking-[0.08em]">Settings</span>
+            <span>Settings</span>
           </Link>
         </nav>
 

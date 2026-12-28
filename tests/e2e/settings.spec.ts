@@ -45,7 +45,11 @@ test.describe("Persistent Settings", () => {
     await page.getByRole("button", { name: "Sidebar", exact: false }).click();
     const compact = page.getByRole("switch", { name: "Compact sidebar" });
     await expect(compact).toHaveAttribute("aria-checked", "false");
+    const nav = page.getByRole("navigation", { name: "Radio modules" });
+    const initialWidth = (await nav.boundingBox())!.width;
     await compact.click();
+    await expect.poll(async () => (await nav.boundingBox())!.width).toBeLessThan(initialWidth);
+    await expect(nav.locator("small")).toHaveCount(0);
     await expect(compact).toHaveAttribute("aria-checked", "true");
 
     await page.reload();

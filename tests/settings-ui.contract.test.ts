@@ -68,7 +68,9 @@ test("Settings UI does not expose secrets, paths or RF mutation controls", async
 test("compact sidebar preference changes width and can hide band subtitles", async () => {
   const source = await readFile(dashboardPath, "utf8");
   assert.match(source, /sidebarSettings\.compact/);
-  assert.match(source, /w-\[54px\]|w-\[70px\]/);
+  assert.match(source, /sidebarSettings\.compact && "is-compact"/);
+  const styles = await readFile(new URL("../src/app/globals.css", import.meta.url), "utf8");
+  assert.match(styles, /\.module-nav\.is-compact \{ width: 4\.25rem/);
 });
 
 test("settings route keeps Diagnostics refresh explicit", async () => {
