@@ -5,8 +5,9 @@ import { estimateFmQuality, FM_SCAN_CENTERS, fmCandidates, hasCenteredFmSignal }
 import type { SpectrumFrame, StreamSessionSnapshot } from "@/lib/types";
 import { hackrfService } from "@/server/hackrf";
 
-// A fresh multiplex is sufficient proof on its own. Without it require a
-// repeated, centred FM-width signal. Never join free text or a station label.
+// A decoded PI identifies a programme, not its carrier. The native RDS
+// frequency is a dial label, so both survey and listening need RF evidence.
+const CENTER_TOLERANCE_HZ = 25_000;
 export class FmEvidence {
   frames: SpectrumFrame[] = [];
   constructor(private since = Date.now()) {}
@@ -18,14 +19,20 @@ export class FmEvidence {
   }
 
   sample(freqHz: number, rds: FmRds | null, now: number): FmObservation | null {
-    const frame = this.frames.at(-1);
-    const decoded = rds && rds.freqHz === freqHz && Date.parse(rds.updatedAt) >= this.since ? rds : null;
+    const recent = this.frames.slice(-2);
+    if (recent.length < 2 || !hasCenteredFmSignal(recent, freqHz, now)) return null;
+    // A modulated neighbour can look centered in a short FFT snapshot.
+    // Veto it using the average frequency over each full report interval.
+    if (recent.some((f) => f.wfmOffsetHz !== undefined && Math.abs(f.wfmOffsetHz) >= CENTER_TOLERANCE_HZ)) return null;
     const levels = this.frames.map((f) => estimateFmQuality(f, null, freqHz, now)?.snrDb)
       .filter((level): level is number => level != null).sort((a, b) => a - b);
-    const snrDb = levels.length ? Math.round(levels[Math.floor(levels.length / 2)] * 10) / 10 : null;
-    if (!decoded && (!frame || levels.length < 2 || snrDb === null || snrDb < 8 ||
-      !hasCenteredFmSignal(this.frames, freqHz, now))) return null;
-    return { freqHz, at: Date.parse(decoded?.updatedAt ?? frame!.updatedAt), snrDb,
+    if (levels.length < 2 || levels[Math.floor(levels.length / 2)] < 8) return null;
+    const snrDb = Math.round(levels[Math.floor(levels.length / 2)] * 10) / 10;
+    // The live decoder retains groups longer than our measurement window.
+    // Legacy frames can describe a signal, but cannot tie a PI to it.
+    const decoded = rds && rds.freqHz === freqHz && Date.parse(rds.updatedAt) >= Date.parse(recent[0].updatedAt)
+      && recent.every((f) => Number.isFinite(f.wfmOffsetHz)) ? rds : null;
+    return { freqHz, at: Date.parse(decoded?.updatedAt ?? recent[1].updatedAt), snrDb,
       pi: decoded?.pi ?? null, ps: decoded?.ps ?? null,
       alternativeFrequenciesHz: decoded?.alternativeFrequenciesHz ?? [] };
   }

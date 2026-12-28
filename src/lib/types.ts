@@ -161,6 +161,8 @@ export type SpectrumFrame = {
   centerFreqHz: number;
   spanHz: number;
   peakIndex: number;
+  /** Mean WFM discriminator offset from the requested Hz, not a station ID. */
+  wfmOffsetHz?: number;
   updatedAt: string;
 };
 

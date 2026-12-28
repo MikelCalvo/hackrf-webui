@@ -116,6 +116,11 @@ typedef struct {
     uint64_t report_count;
     double report_sum_sq;
     double report_peak;
+    // Integrated discriminator phase, before DC removal. An instantaneous
+    // spectrum peak moves with modulation even when the carrier is fixed.
+    bool discard_wfm_offset;
+    double report_wfm_phase;
+    uint64_t report_wfm_count;
     double report_rf_sum_sq;
     uint64_t report_rf_count;
     uint64_t report_iq_pairs;
@@ -340,6 +345,14 @@ static void emit_spectrum_frame(stream_state_t* state)
         return;
     }
 
+    // Do not interleave bins with an ACK, or stamp old data with its Hz.
+    flockfile(stderr);
+    if (state->mode == DEMOD_WFM &&
+        ((state->rds_seen & 1U) || state->rds_seen != atomic_load(&state->rds_generation) ||
+         state->callback_epoch != atomic_load(&state->wfm_epoch) || !state->report_wfm_count)) {
+        funlockfile(stderr);
+        return;
+    }
     fprintf(
         stderr,
         "SPECTRUM center=%llu span=%u peak=%d bins=",
@@ -360,7 +373,12 @@ static void emit_spectrum_frame(stream_state_t* state)
         fprintf(stderr, out_index == 0 ? "%.3f" : ",%.3f", normalized);
     }
 
+    if (state->mode == DEMOD_WFM) {
+        double mean = state->report_wfm_phase / (double)state->report_wfm_count;
+        fprintf(stderr, " wfmOffsetHz=%ld", lround(mean * state->rf_rate / (2.0 * M_PI)));
+    }
     fputc('\n', stderr);
+    funlockfile(stderr);
 }
 
 static int write_u16le(FILE* fp, uint16_t value)
@@ -893,6 +911,8 @@ static int emit_audio_sample(stream_state_t* state, double sample)
             state->report_iq_pairs = 0;
             state->report_rail_hits = 0;
             emit_spectrum_frame(state);
+            state->report_wfm_phase = 0;
+            state->report_wfm_count = 0;
             fflush(stderr);
             state->report_count = 0;
             state->report_sum_sq = 0.0;
@@ -1058,6 +1078,10 @@ static void process_iq_sample(stream_state_t* state, int8_t raw_i, int8_t raw_q)
     state->prev_i = filtered_i;
     state->prev_q = filtered_q;
 
+    if (state->mode == DEMOD_WFM && state->report_interval_samples && !state->discard_wfm_offset) {
+        state->report_wfm_phase += demod;
+        state->report_wfm_count++;
+    }
     if (state->rds_enabled) {
         uint16_t blocks[4];
         if (rds_sample(&state->rds, demod, blocks)) {
@@ -1107,10 +1131,15 @@ static int rx_callback(hackrf_transfer* transfer)
             memset(&state->rds.state, 0, sizeof(state->rds.state));
             state->rds_seen = generation;
             state->rds_discard = state->queue_depth;
+            state->report_wfm_phase = 0;
+            state->report_wfm_count = 0;
         }
         state->rds_enabled = state->report_interval_samples && !(generation & 1U) &&
                              (!(epoch & 1U) || epoch == atomic_load(&state->survey_epoch)) &&
                              !state->rds_discard;
+        // The same old transfers must not contribute to a new carrier
+        // estimate. Discard their observations, not the audio samples.
+        state->discard_wfm_offset = state->rds_discard || (generation & 1U);
         if (state->rds_discard) state->rds_discard--;
         if (epoch != state->callback_epoch) {
             state->callback_epoch = epoch;
