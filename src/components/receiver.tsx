@@ -378,7 +378,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
         if (!accepted) throw new DOMException("", "AbortError");
       }
       const next = retuneFm
-        ? await updateRadioSession(owner.id, { controls: request.controls, station: request.station })
+        ? await updateRadioSession(owner.id, { controls: request.controls, station: request.station, site: request.site })
         : await createRadioSession(request, owner?.id ?? "idle");
       generation.current++;
       if (next.kind !== "ais" && next.kind !== "adsb") claimOutput(!retuneFm);

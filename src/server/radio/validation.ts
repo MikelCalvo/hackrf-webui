@@ -14,6 +14,7 @@ import type {
   UpdateNarrowbandSessionRequest,
   UpdateRadioSessionRequest,
 } from "@/lib/radio-session";
+import { validFmSite } from "@/lib/fm-site";
 import type { AudioControls } from "@/lib/radio";
 import type { ResolvedAppLocation } from "@/lib/types";
 import { SCANNER_POST_HIT_HOLD_MAX_SECONDS } from "@/lib/signal-activity";
@@ -439,7 +440,9 @@ export function validateCreateRadioSessionRequest(value: unknown): ValidationRes
     return invalid("Request payload must be an object.");
   }
 
+  if (value.scan !== undefined) return invalid("Start a band scan from an active FM session.");
   if (value.kind === "fm" && value.module === "fm") {
+    if (value.site !== undefined && !validFmSite(value.site)) return invalid("Invalid FM reception site.");
     const controls = validateControls(value.controls);
     if (!controls.ok) {
       return controls;
@@ -453,6 +456,7 @@ export function validateCreateRadioSessionRequest(value: unknown): ValidationRes
       module: "fm",
       controls: controls.value,
       station: station.value,
+      ...(value.site ? { site: value.site } : {}),
     });
   }
 
@@ -487,6 +491,19 @@ export function validateUpdateRadioSessionRequest(
 
   const patch: Partial<UpdateFmSessionRequest & UpdateNarrowbandSessionRequest & { frontEnd: MorseFrontEnd }> = {};
   const sessionModule = context.module;
+  if (value.scan !== undefined) {
+    if (sessionModule !== "fm" || Object.keys(value).length !== 1 ||
+      (value.scan !== "start" && value.scan !== "cancel")) {
+      return invalid("Use start or cancel alone for an FM band scan.");
+    }
+    return ok<UpdateFmSessionRequest>({ scan: value.scan });
+  }
+  if (value.site !== undefined) {
+    if (sessionModule !== "fm" || value.station === undefined || !validFmSite(value.site)) {
+      return invalid("An FM reception site requires a station tune.");
+    }
+    patch.site = value.site;
+  }
   if (value.seek !== undefined) {
     if (sessionModule !== "fm" || Object.keys(value).length !== 1 ||
       (value.seek !== 1 && value.seek !== -1 && value.seek !== 0)) {

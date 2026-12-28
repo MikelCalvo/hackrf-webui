@@ -1,3 +1,4 @@
+import { fmSite } from "./fm-site";
 import { AIRBAND_CHANNELS } from "@/data/airband-channels";
 import { MARITIME_CHANNELS } from "@/data/maritime-channels";
 import { PMR_BANDS, PMR_CHANNELS } from "@/data/pmr-channels";
@@ -124,7 +125,7 @@ export function buildPaletteTuneRequest(
   location: ResolvedAppLocation | null,
   options?: ChannelOptions,
 ): CreateRadioSessionRequest {
-  if (action.kind === "fm") return { kind: "fm", module: "fm", station: action.station, controls };
+  if (action.kind === "fm") return { kind: "fm", module: "fm", station: action.station, controls, site: fmSite(location) };
   const settings = options ?? { ...moduleDefaults[action.module], scanMode: "sequential", holdTime: SCANNER_POST_HIT_HOLD_DEFAULT_SECONDS };
   return { kind: "narrowband", module: action.module, mode: "manual", controls,
     bandId: action.channel.bandId, channels: toRadioSessionChannels([action.channel]),
