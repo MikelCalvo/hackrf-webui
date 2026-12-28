@@ -176,7 +176,7 @@ test("passive history requires reception and excludes stale RDS, free text and a
   const site = { key: "local", label: "Local" };
   assert.deepEqual(current().site, site);
   for (let i = 0; i < 7; i++) { write(spectrum(originHz, false)); tick(); }
-  assert.deepEqual(observations, []);
+  assert.equal(observations.length, 0);
   write(group().repeat(2)); tick();
   assert.deepEqual(observations, [{ site, sample: { freqHz: originHz, pi: "E123", ps: "AIR PS",
     at: Date.now() - 300, snrDb: null, alternativeFrequenciesHz: [103300000] } }]);
