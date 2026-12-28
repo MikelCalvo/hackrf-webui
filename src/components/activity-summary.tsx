@@ -34,11 +34,19 @@ function readSeen(): number | undefined {
   try { return parseActivityTimestamp(localStorage.getItem(STORAGE_KEY)); } catch { return undefined; }
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
+function formatStorage(bytes: number) {
+  const units = ["B", "kB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
+  return `${value.toLocaleString("en", { maximumFractionDigits: 2 })} ${units[unit]}`;
+}
+
+function Metric({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
     <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
       <dt className="font-mono text-xs text-[var(--muted-strong)]">{label}</dt>
-      <dd className="mt-1 break-words font-mono text-lg tabular-nums text-[var(--foreground)]">{value}</dd>
+      <dd title={title} className="mt-1 break-words font-mono text-lg tabular-nums text-[var(--foreground)]">{value}</dd>
     </div>
   );
 }
@@ -59,7 +67,7 @@ function ActivityDigest({ summary, onNavigate }: { summary: ActivitySummary; onN
         <Metric label="New captures" value={number.format(captures.total)} />
         <Metric label="Pending review" value={number.format(captures.pending)} />
         <Metric label="Unique frequencies" value={number.format(captures.uniqueFrequencies)} />
-        <Metric label="Capture bytes" value={number.format(captures.bytes)} />
+        <Metric label="Capture size" value={formatStorage(captures.bytes)} title={`${number.format(captures.bytes)} bytes`} />
       </dl>
       {captures.unknownFileSizes > 0 && <p className="text-xs text-[var(--muted-strong)]">Size unknown for {number.format(captures.unknownFileSizes)} file(s).</p>}
       <div className="flex flex-wrap gap-2">
@@ -91,7 +99,10 @@ function ActivityDigest({ summary, onNavigate }: { summary: ActivitySummary; onN
           <p className="mt-1 text-sm text-[var(--muted-strong)]">No receiver history recorded yet. Earlier operation is not backfilled.</p>
         ) : (
           <>
-            <p className="mt-1 text-xs text-[var(--muted-strong)]">Managed sessions and observed device status · history available since {utc(receiver.sinceMs)} at earliest.</p>
+            {receiver.sinceMs > window.fromMs && (
+              <p className="mt-1 text-sm text-amber-200">Partial history: observations started {utc(receiver.sinceMs)}.</p>
+            )}
+            <p className="mt-1 text-xs text-[var(--muted-strong)]">Managed sessions and observed device status. Uptime can lag by 30 seconds.</p>
             <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
               <Metric label="Observed uptime" value={duration(receiver.uptimeMs)} />
               <Metric label="Errors" value={number.format(receiver.errors)} />

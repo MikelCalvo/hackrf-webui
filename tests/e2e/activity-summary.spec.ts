@@ -31,6 +31,8 @@ function seedArchive(countNewer = 0) {
     db.prepare(`INSERT INTO capture_files (id, capture_session_id, kind, format, relative_path, byte_size, created_at_ms)
       VALUES (?, ?, 'audio', 'wav', ?, 132, ?)`).run(`${id}-audio`, `${id}-old`, `${id}/fixture.wav`, older);
   })();
+  db.prepare(`INSERT INTO capture_files (id, capture_session_id, kind, format, relative_path, byte_size, created_at_ms)
+    VALUES (?, ?, 'raw_iq', 'cs8', ?, 1250000000, ?)`).run(`${id}-iq`, `${id}-new`, `${id}/fixture.cs8`, now - 2_500);
   const wav = Buffer.alloc(132);
   wav.write("RIFF", 0); wav.writeUInt32LE(124, 4); wav.write("WAVEfmt ", 8);
   wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
@@ -84,6 +86,13 @@ test("digest opens on demand, follows the exact pending window, and only marks a
     await opener.click();
     const snapshot = await (await loaded).json();
     await expect(dialog.getByText(/Last 24 hours/)).toBeVisible();
+    await expect.soft(dialog.getByText("1.25 GB", { exact: true })).toBeVisible();
+    await expect.soft(dialog.getByTitle(`${snapshot.captures.bytes.toLocaleString("en")} bytes`)).toBeVisible();
+    if (snapshot.receiver.sinceMs > snapshot.window.fromMs) {
+      await expect.soft(dialog.getByText(/Partial history/)).toBeVisible();
+    }
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toHaveCount(0);
     const pending = dialog.getByRole("link", { name: "View pending in SIGINT" });
     const all = dialog.getByRole("link", { name: "View captures in SIGINT" });
     const exact = `/sigint?savedFrom=${snapshot.window.fromMs}&savedBefore=${snapshot.window.toMs}`;
