@@ -254,8 +254,9 @@ test("FM restores live sound and reports the rejected target before a retry", as
       constructor(url: string | URL, options?: EventSourceInit) {
         super(url, options);
         if (String(url).includes("/api/radio/sessions/")) {
-          window.addEventListener("retune-rejected", (event) => {
-            this.dispatchEvent(new MessageEvent("session-error", { data: (event as CustomEvent).detail }));
+          window.addEventListener("receiver-test", (event) => {
+            const { type, data } = (event as CustomEvent).detail;
+            this.dispatchEvent(new MessageEvent(type, { data }));
           });
         }
       }
@@ -277,13 +278,42 @@ test("FM restores live sound and reports the rejected target before a retry", as
   await expect(bar).toContainText("100.5 MHz");
   await expect(replay).toHaveCount(0);
   const message = "Could not tune to 100.5 MHz. Still listening at 99.9 MHz.";
-  await page.evaluate((detail) => window.dispatchEvent(new CustomEvent("retune-rejected", { detail })),
-    JSON.stringify({ type: "session-error", sessionId: original.id, message,
-      snapshot: { ...original, message, updatedAt: new Date(Date.now() + 11_000).toISOString() } }));
+  const clock = Date.now();
+  // A retry initiated by a different tab arrives only through the session feed.
+  // The rejection should persist across ordinary telemetry, not a new tune.
+  const target = { id: "second", name: "Other", freqMhz: 100.5 };
+  const timeout = "FM tuning was not confirmed. Select the station again to retry or stop the receiver.";
+  const receive = (offset: number, patch: Record<string, unknown>, error?: string) => {
+    const snapshot = { ...original, ...patch, updatedAt: new Date(clock + offset).toISOString() };
+    return page.evaluate((detail) => window.dispatchEvent(new CustomEvent("receiver-test", { detail })),
+      error ? { type: "session-error", data: JSON.stringify({ type: "session-error", sessionId: original.id, message: error, snapshot }) }
+        : { type: "snapshot", data: JSON.stringify(snapshot) });
+  };
+  await receive(11_000, { message }, message);
   await expect(bar).toContainText("99.9 MHz");
   await expect(replay.getByRole("status")).toHaveText("LIVE");
   await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
   await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+  await receive(12_000, { message: "Still on air." });
+  await expect(page.getByText(message)).toBeVisible();
+  await receive(13_000, { state: "tuning", pendingStation: target });
+  await expect(replay).toHaveCount(0);
+  await expect.soft(page.getByText(message)).toHaveCount(0, { timeout: 1000 });
+  await receive(14_000, { state: "error", lastError: timeout, audioAvailable: false, pendingStation: target }, timeout);
+  await expect(page.getByRole("alert").filter({ hasText: timeout })).toBeVisible();
+  await expect(page.getByText(message)).toHaveCount(0);
+  await receive(15_000, { activeStation: target });
+  await expect(replay.getByRole("status")).toHaveText("LIVE");
+  await expect(page.getByText(timeout)).toHaveCount(0);
+  await expect(page.getByText(message)).toHaveCount(0);
+  await receive(11_000, { message }, message); // A stale event cannot restore the old alert.
+  await receive(16_000, { activeStation: target });
+  await expect(bar).toContainText("100.5 MHz");
+  await expect(page.getByText(message)).toHaveCount(0);
+  await receive(17_000, { message }, message);
+  await page.getByRole("alert").filter({ hasText: message }).getByRole("button", { name: "Dismiss" }).click();
+  await receive(18_000, { message: "Still on air." });
+  await expect(page.getByText(message)).toHaveCount(0);
   await tuneFm(page, "100.5");
   await expect(bar).toContainText("100.5 MHz");
   await expect(replay.getByRole("status")).toHaveText("LIVE");

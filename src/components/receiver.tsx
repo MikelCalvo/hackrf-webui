@@ -155,8 +155,20 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
   );
 }
 
+type ReceiverView = { session: RadioSessionSnapshot | null; rejection: string };
+
+// Keep a rejected tune visible across telemetry only while the same station
+// is still playing. A retry in another tab only reaches us via SSE or polling.
+function receiverView(previous: ReceiverView, session: RadioSessionSnapshot | null, rejection?: string): ReceiverView {
+  const last = previous.session;
+  const unchanged = session?.kind === "fm" && last?.kind === "fm" && session.id === last.id
+    && session.streamId === last.streamId && session.state === "active" && !session.pendingStation
+    && session.activeStation?.id === last.activeStation?.id && session.activeStation?.freqMhz === last.activeStation?.freqMhz;
+  return { session, rejection: rejection ?? (unchanged ? previous.rejection : "") };
+}
+
 export function ReceiverProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<RadioSessionSnapshot | null>(null);
+  const [{ session, rejection }, setView] = useState<ReceiverView>({ session: null, rejection: "" });
   const [offline, setOffline] = useState(false);
   const [muted, setMuted] = useState(false);
   const [localId, setLocalId] = useState<string | null>(null);
@@ -176,7 +188,8 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
     try {
       const [current] = await listRadioSessions();
       if (ticket !== generation.current) return;
-      setSession((prev) => current && prev?.id === current.id && prev.updatedAt >= current.updatedAt ? prev : current ?? null);
+      setView((prev) => current && prev.session?.id === current.id && prev.session.updatedAt >= current.updatedAt
+        ? prev : receiverView(prev, current ?? null));
       setOffline(false);
     } catch (error) {
       if (ticket === generation.current) setOffline(true);
@@ -202,17 +215,17 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!id) return;
     const source = new EventSource(appendApiToken(`/api/radio/sessions/${encodeURIComponent(id)}/events`));
-    const accept = (snapshot: RadioSessionSnapshot) => {
-      setSession((prev) => prev?.id === id && snapshot.id === id && snapshot.updatedAt >= prev.updatedAt ? snapshot : prev);
+    const accept = (snapshot: RadioSessionSnapshot, rejected?: string) => {
+      setView((prev) => prev.session?.id === id && snapshot.id === id && snapshot.updatedAt >= prev.session.updatedAt
+        ? receiverView(prev, snapshot, rejected) : prev);
     };
     source.addEventListener("snapshot", (e) => accept(JSON.parse(e.data)));
     const onEvent = (e: MessageEvent) => {
       const event: RadioSessionEvent = JSON.parse(e.data);
-      accept(event.snapshot);
-      if (event.type === "session-error" && event.sessionId === id
-        && event.snapshot.kind === "fm" && event.snapshot.state === "active") {
-        setNotice(event.message);
-      }
+      if (event.sessionId !== id || event.snapshot.id !== id) return;
+      const rejected = event.type === "session-error" && event.snapshot.kind === "fm" && event.snapshot.state === "active"
+        ? event.message : undefined;
+      accept(event.snapshot, rejected);
       for (const listener of listeners.current) listener(event);
     };
     source.addEventListener("activity", onEvent);
@@ -235,7 +248,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
         ? await updateRadioSession(owner.id, { controls: request.controls, station: request.station })
         : await createRadioSession(request, owner?.id ?? "idle");
       generation.current++;
-      setSession(next);
+      setView({ session: next, rejection: "" });
       setLocalId(next.id);
       setOffline(false);
       return next;
@@ -251,21 +264,24 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
     try {
       await stopRadioSession(target);
       generation.current++;
-      setSession((prev) => prev?.id === target ? null : prev);
+      setView((prev) => prev.session?.id === target ? { session: null, rejection: "" } : prev);
     } finally {
       void refresh().catch(() => undefined);
     }
   }, [refresh]);
+  const tuningError = session?.kind === "fm" && session.state === "error" && session.pendingStation ? session.lastError : null;
   return (
     <ReceiverContext.Provider value={{ session, offline, muted, setMuted, refresh, start, stop, subscribe }}>
       {session && <ReceiverBar session={session} listen={session.id === localId} />}
-      {session?.kind === "fm" && session.state === "error" && session.pendingStation && session.lastError && !notice && (
-        <div role="alert" className="shrink-0 bg-rose-950 px-4 py-2 text-sm text-rose-100">{session.lastError}</div>
-      )}
-      {notice && (
+      {tuningError ? (
+        <div role="alert" className="shrink-0 bg-rose-950 px-4 py-2 text-sm text-rose-100">{tuningError}</div>
+      ) : (notice || rejection) && (
         <div role="alert" className="flex shrink-0 items-center justify-between gap-2 bg-rose-950 px-4 py-2 text-sm text-rose-100">
-          {notice}
-          <button type="button" className="shrink-0 underline" onClick={() => setNotice("")}>Dismiss</button>
+          {notice || rejection}
+          <button type="button" className="shrink-0 underline" onClick={() => {
+            setNotice("");
+            setView((prev) => ({ ...prev, rejection: "" }));
+          }}>Dismiss</button>
         </div>
       )}
       {children}
