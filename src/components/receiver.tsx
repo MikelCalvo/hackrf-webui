@@ -183,8 +183,8 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
         <span className="rx-id">RX · {name}</span>
         <strong className="font-mono tabular-nums">{freq ? `${Number(freq.toFixed(6))} MHz` : "Tuning…"}</strong>
         <span className="min-w-0 truncate text-slate-200">
-          <span className="block truncate">{label}</span>
-          {liveText && <span className="block truncate text-xs text-teal-300" title={liveText}>Live RDS · {liveText}</span>}
+          <span className="block truncate max-[760px]:leading-[13px]">{label}</span>
+          {liveText && <span className="block truncate text-xs text-teal-300 max-[760px]:leading-[13px]" title={liveText}>Live RDS · {liveText}</span>}
         </span>
       </Link>
       <span className="rx-state" data-state={state} title={session.lastError ?? session.message}>

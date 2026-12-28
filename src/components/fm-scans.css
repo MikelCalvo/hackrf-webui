@@ -105,7 +105,10 @@
 .fm-scan-grid-line { stroke: var(--line-strong); stroke-width: 1; }
 .fm-scan-peak { stroke: var(--accent); stroke-width: 2; }
 .fm-scan-peak-unknown { stroke: var(--foreground); stroke-width: 2; stroke-dasharray: 2 2; }
-.fm-scan-axis { display: flex; justify-content: space-between; color: var(--muted-strong); font: .6875rem var(--font-mono); }
+.fm-scan-axis { position: relative; height: 1rem; color: var(--muted-strong); font: .6875rem var(--font-mono); }
+.fm-scan-axis span { position: absolute; transform: translateX(-50%); }
+.fm-scan-axis span:first-child { transform: none; }
+.fm-scan-axis span:last-child { transform: translateX(-100%); }
 .fm-scan-results { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
 .fm-scan-results > li { display: grid; gap: .35rem; border: 1px solid var(--line); border-radius: .45rem; padding: .5rem; }
 .fm-scan-result-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem; }

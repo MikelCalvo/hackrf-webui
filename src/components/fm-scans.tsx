@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api-client";
 import { compareFmScans } from "@/lib/fm-comparison";
-import { dialText, FM_HIGH, FM_LOW } from "@/lib/fm-tuner";
+import { dialText, FM_HIGH } from "@/lib/fm-tuner";
 import { stationFromTune } from "@/lib/station-library";
 import type { FmHistory, FmObservation, FmScan, FmScanProgress, FmSite } from "@/lib/fm-survey";
 import type { FmSessionSnapshot } from "@/lib/radio-session";
@@ -87,13 +87,14 @@ function ScanProgress({ scan }: { scan: FmScanProgress }) {
   </div>;
 }
 
-const TICKS = [FM_LOW, 75_000_000, 86_000_000, 97_000_000, FM_HIGH];
+const SCAN_LOW = 87_500_000;
+const TICKS = [SCAN_LOW, 92_500_000, 97_500_000, 102_500_000, FM_HIGH];
 
 function FrequencyPlot({ results }: { results: FmObservation[] }) {
   const known = results.flatMap(({ snrDb }) => snrDb === null ? [] : [snrDb]);
   const min = Math.min(0, ...known);
   const max = Math.max(10, ...known);
-  const pct = (hz: number) => (hz - FM_LOW) * 100 / (FM_HIGH - FM_LOW);
+  const pct = (hz: number) => (hz - SCAN_LOW) * 100 / (FM_HIGH - SCAN_LOW);
   return <figure className="fm-scan-figure">
     <figcaption>Confirmed frequencies · SNR {min} to {max} dB</figcaption>
     <div role="img" aria-label="Survey frequency plot" className="fm-scan-plot">
@@ -102,7 +103,7 @@ function FrequencyPlot({ results }: { results: FmObservation[] }) {
         {results.map(({ freqHz, snrDb }) => <line key={freqHz} className={snrDb == null ? "fm-scan-peak-unknown" : "fm-scan-peak"}
           x1={pct(freqHz) * 10} x2={pct(freqHz) * 10} y1={snrDb == null ? 92 : 94 - (snrDb - min) * 88 / (max - min)} y2="99" />)}
       </svg>
-      <div className="fm-scan-axis" aria-hidden="true">{TICKS.map((hz) => <span key={hz}>{hz / 1e6}</span>)}</div>
+      <div className="fm-scan-axis" aria-hidden="true">{TICKS.map((hz) => <span key={hz} style={{ left: `${pct(hz)}%` }}>{hz / 1e6}</span>)}</div>
     </div>
     <p className="fm-scan-caption">MHz · Dashed marks: SNR unavailable. Data below.</p>
   </figure>;

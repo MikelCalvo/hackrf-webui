@@ -36,7 +36,7 @@ function originOf(station: FmStation): FmHybridOrigin {
 function belongsToSite(station: FmStation, site: FmSite, scope: Scope): boolean {
   const origin = originOf(station);
   if (origin === "manual") return false;
-  if (scope.cityId && site.key === `city:${scope.cityId}`) {
+  if (scope.cityId && (site.key === `city:${scope.cityId}` || site.key.startsWith("grid:"))) {
     if (station.location.cityId === scope.cityId && station.location.countryId === scope.countryId) return true;
     // Browser presets have a generated city ID. Only accept explicit matching
     // country and city, never a station's name or a guessed transmitter location.
@@ -68,7 +68,9 @@ export function buildFmHybridRows({ site, scope, catalog, knownStations, records
   for (const station of knownStations) {
     if (belongsToSite(station, site, scope) || originOf(station) === "preset") knownHz.add(fmStationHz(station));
   }
-  for (const station of catalog) knownHz.add(fmStationHz(station));
+  for (const station of catalog) {
+    if (belongsToSite(station, site, scope) || originOf(station) !== "catalog") knownHz.add(fmStationHz(station));
+  }
 
   function project(station: FmStation): FmHybridRow {
     const freqHz = fmStationHz(station);
