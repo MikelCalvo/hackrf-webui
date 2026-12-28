@@ -1,7 +1,7 @@
 "use client";
 
 import type { Layer, LayerGroup, Map as LeafletMap } from "leaflet";
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { AuthenticatedCaptureAudio, CaptureFileButton } from "@/components/authenticated-capture-media";
 import { apiFetch } from "@/lib/api-client";
@@ -15,10 +15,12 @@ import {
   type SigintAnalysisStatus,
   type SigintCaptureDetail,
   type SigintCaptureListFilters,
+  type SigintCaptureListResponse,
   type SigintCaptureSummary,
   type SigintCaptureTab,
   type SigintReviewPriority,
   type SigintReviewStatus,
+  type SigintReviewUpdateInput,
   type SigintTrackSummary,
 } from "@/lib/sigint";
 import type {
@@ -31,11 +33,9 @@ import {
   applySigintFilterView,
   BUILTIN_SIGINT_FILTER_VIEWS,
   buildSigintFilterChips,
-  countSigintFilterOptions,
+  emptySigintFilterOptions,
   deserializeSigintSavedViews,
   hasActiveSigintCaptureFilters,
-  matchesSigintCaptureFilters,
-  nextVisibleCaptureId,
   resetSigintCaptureFilters,
   serializeSigintSavedViews,
   type SigintSavedFilterView,
@@ -66,7 +66,7 @@ const DEFAULT_CAPTURE_FILTERS: SigintCaptureListFilters = {
   hasAudio: false,
   hasRawIq: false,
   q: "",
-  limit: 200,
+  limit: 50,
 };
 const SIGINT_LAYOUT_STORAGE_KEY = "hackrf-webui.sigint-layout.v1";
 const SIGINT_SAVED_VIEWS_STORAGE_KEY = "hackrf-webui.sigint-saved-views.v1";
@@ -77,6 +77,14 @@ const MAX_FILTER_WIDTH = 420;
 const MIN_DETAIL_WIDTH = 340;
 const MAX_DETAIL_WIDTH = 620;
 const NOTE_AUTOSAVE_MS = 700;
+const CAPTURE_REFRESH_MS = 4_000;
+
+const EMPTY_CAPTURE_PAGE: SigintCaptureListResponse = {
+  items: [],
+  counts: { total: 0, pending: 0, kept: 0, discarded: 0, flagged: 0, withAudio: 0, withRawIq: 0 },
+  pagination: { offset: 0, limit: DEFAULT_CAPTURE_FILTERS.limit, hasMore: false },
+  filterOptions: emptySigintFilterOptions(),
+};
 
 type SigintLayoutPrefs = {
   filtersCollapsed: boolean;
@@ -85,7 +93,12 @@ type SigintLayoutPrefs = {
   detailWidth: number;
 };
 
-type NoteSaveState = "idle" | "dirty" | "saving" | "saved" | "error";
+type ReviewDraft = {
+  input: SigintReviewUpdateInput;
+  kind: "review" | "notes";
+  state: "dirty" | "saving" | "saved" | "error";
+  error?: string;
+};
 
 function clampPanelWidth(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, Math.round(value)));
@@ -739,32 +752,27 @@ function RouteReplayMap({
 export function SigintModule({ location }: SigintModuleProps) {
   const [tab, setTab] = useState<SigintCaptureTab>("captures");
   const [filters, setFilters] = useState<SigintCaptureListFilters>(DEFAULT_CAPTURE_FILTERS);
-  const [captureItems, setCaptureItems] = useState<SigintCaptureSummary[]>([]);
-  const [captureUniverse, setCaptureUniverse] = useState<SigintCaptureSummary[]>([]);
+  const [captureOffset, setCaptureOffset] = useState(0);
+  const [capturePage, setCapturePage] = useState(EMPTY_CAPTURE_PAGE);
+  const { items: captureItems, counts: captureCounts, pagination, filterOptions: filterOptionCounts } = capturePage;
   const [savedFilterViews, setSavedFilterViews] = useState<SigintSavedFilterView[]>([]);
   const [savedViewName, setSavedViewName] = useState("");
   const [savedViewEditorOpen, setSavedViewEditorOpen] = useState(false);
-  const [captureCounts, setCaptureCounts] = useState({
-    total: 0,
-    pending: 0,
-    kept: 0,
-    discarded: 0,
-    flagged: 0,
-    withAudio: 0,
-    withRawIq: 0,
-  });
   const [capturesLoading, setCapturesLoading] = useState(true);
   const [capturesError, setCapturesError] = useState("");
   const [selectedCaptureId, setSelectedCaptureId] = useState("");
-  const [captureDetail, setCaptureDetail] = useState<SigintCaptureDetail | null>(null);
+  const [loadedCaptureDetail, setCaptureDetail] = useState<SigintCaptureDetail | null>(null);
   const [captureDetailLoading, setCaptureDetailLoading] = useState(false);
   const [captureDetailError, setCaptureDetailError] = useState("");
-  const [reviewStatus, setReviewStatus] = useState<SigintReviewStatus>("pending");
-  const [reviewPriority, setReviewPriority] = useState<SigintReviewPriority>("normal");
-  const [reviewNotes, setReviewNotes] = useState("");
-  const [savingReview, setSavingReview] = useState(false);
-  const [noteSaveState, setNoteSaveState] = useState<NoteSaveState>("idle");
-  const [noteSaveError, setNoteSaveError] = useState("");
+  const [reviewDrafts, setReviewDrafts] = useState(() => new Map<string, ReviewDraft>());
+  const captureDetail = loadedCaptureDetail?.id === selectedCaptureId ? loadedCaptureDetail : null;
+  const reviewDraft = reviewDrafts.get(selectedCaptureId);
+  const editableReview = reviewDraft?.state === "saved" ? undefined : reviewDraft?.input;
+  const reviewStatus = editableReview?.status ?? captureDetail?.reviewStatus ?? "pending";
+  const reviewPriority = editableReview?.priority ?? captureDetail?.reviewPriority ?? "normal";
+  const reviewNotes = editableReview?.notes ?? captureDetail?.reviewNotes ?? "";
+  const noteSaveState = reviewDraft?.kind === "notes" ? reviewDraft.state : "idle";
+  const noteSaveError = reviewDraft?.error;
   const [layout, setLayout] = useState<SigintLayoutPrefs>({
     filtersCollapsed: false,
     detailCollapsed: false,
@@ -785,20 +793,16 @@ export function SigintModule({ location }: SigintModuleProps) {
   const [trackHistoryError, setTrackHistoryError] = useState("");
   const [replayIndex, setReplayIndex] = useState(0);
   const [replayPlaying, setReplayPlaying] = useState(false);
-  const capturesRequestIdRef = useRef(0);
-  const detailRequestIdRef = useRef(0);
-  const noteSaveRequestIdRef = useRef(0);
-  const noteSaveInFlightRef = useRef<Promise<void> | null>(null);
-  const reviewSaveInFlightRef = useRef(false);
-  const lastSavedNoteCaptureIdRef = useRef("");
+  const capturesRequestRef = useRef<{ controller: AbortController; foreground: boolean } | null>(null);
+  const detailRequestRef = useRef<AbortController | null>(null);
+  const selectedCaptureRef = useRef("");
+  const refreshCapturesRef = useRef<(() => void) | null>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
-  const reviewDraftRef = useRef({
-    captureId: "",
-    status: "pending" as SigintReviewStatus,
-    priority: "normal" as SigintReviewPriority,
-    notes: "",
-    dirty: false,
-  });
+  const reviewDraftsRef = useRef(reviewDrafts);
+  const reviewSavesRef = useRef(new Set<string>());
+  const noteTimersRef = useRef(new Map<string, number>());
+  const captureScrollRef = useRef<HTMLDivElement>(null);
+  const scrollAnchorRef = useRef<{ id: string; top: number } | null>(null);
 
   const trackKind = tab === "ais" ? "ais" : "adsb";
   const activeTrack = useMemo(
@@ -807,11 +811,6 @@ export function SigintModule({ location }: SigintModuleProps) {
   );
   const replayPoints = useMemo(() => buildReplayPoints(tab, trackHistory), [tab, trackHistory]);
   const activeFilterChips = useMemo(() => buildSigintFilterChips(filters), [filters]);
-  const filterOptionCounts = useMemo(
-    () => countSigintFilterOptions(captureUniverse, filters),
-    [captureUniverse, filters],
-  );
-
   useEffect(() => {
     setLayout(loadSigintLayoutPrefs());
     setSavedFilterViews(deserializeSigintSavedViews(window.localStorage.getItem(SIGINT_SAVED_VIEWS_STORAGE_KEY)));
@@ -820,7 +819,7 @@ export function SigintModule({ location }: SigintModuleProps) {
   }, []);
 
   useEffect(() => {
-    const query = window.matchMedia("(max-width: 899px)");
+    const query = window.matchMedia("(max-width: 1159px)");
     const sync = () => {
       setNarrowLayout(query.matches);
       if (query.matches) {
@@ -863,156 +862,132 @@ export function SigintModule({ location }: SigintModuleProps) {
     });
   }
 
-  const loadCaptureUniverse = useCallback(async () => {
+  const chooseCapture = useCallback((id: string) => {
+    if (selectedCaptureRef.current === id) return;
+    selectedCaptureRef.current = id;
+    detailRequestRef.current?.abort();
+    setCaptureDetail(null);
+    setCaptureDetailLoading(!!id);
+    setCaptureDetailError("");
+    setSelectedCaptureId(id);
+  }, []);
+
+  const loadCaptures = useCallback(async (mode: "foreground" | "background" | "revalidate") => {
+    if (mode === "background" && capturesRequestRef.current) return;
+    const foreground = mode === "foreground" || capturesRequestRef.current?.foreground === true;
+    capturesRequestRef.current?.controller.abort();
+    const controller = new AbortController();
+    capturesRequestRef.current = { controller, foreground };
+    if (foreground) {
+      setCapturesLoading(true);
+      setCapturesError("");
+    }
     try {
-      const payload = await fetchSigintCaptures({ ...DEFAULT_CAPTURE_FILTERS, limit: 1_000 });
-      setCaptureUniverse(payload.items);
-    } catch {
-      // Filter counts are supplementary. Keep the current queue usable if this request fails.
+      const page = await fetchSigintCaptures({ ...filters, offset: captureOffset }, controller.signal);
+      if (controller.signal.aborted) return;
+      if (foreground) {
+        scrollAnchorRef.current = null;
+        if (captureScrollRef.current) captureScrollRef.current.scrollTop = 0;
+      } else {
+        const scroll = captureScrollRef.current;
+        if (scroll && scroll.scrollTop > 0) {
+          const top = scroll.getBoundingClientRect().top;
+          const bottom = top + scroll.clientHeight;
+          const anchor = Array.from(scroll.querySelectorAll<HTMLElement>("[data-capture-row]")).find((row) => {
+            const rect = row.getBoundingClientRect();
+            return rect.bottom > top && rect.top < bottom && page.items.some((item) => item.id === row.dataset.captureRow);
+          });
+          if (anchor?.dataset.captureRow) {
+            scrollAnchorRef.current = { id: anchor.dataset.captureRow, top: anchor.getBoundingClientRect().top };
+          }
+        }
+      }
+      setCapturePage(page);
+      setCapturesError("");
+      const selected = selectedCaptureRef.current;
+      if (!selected || (foreground && !page.items.some((item) => item.id === selected))) {
+        chooseCapture(page.items[0]?.id ?? "");
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setCapturesError(error instanceof Error ? error.message : "Could not load capture queue.");
+      }
+    } finally {
+      if (capturesRequestRef.current?.controller === controller) {
+        capturesRequestRef.current = null;
+        setCapturesLoading(false);
+      }
+    }
+  }, [captureOffset, chooseCapture, filters]);
+
+  useLayoutEffect(() => {
+    const scroll = captureScrollRef.current;
+    const anchor = scrollAnchorRef.current;
+    scrollAnchorRef.current = null;
+    if (!scroll || !anchor) return;
+    const row = Array.from(scroll.querySelectorAll<HTMLElement>("[data-capture-row]")).find((item) => item.dataset.captureRow === anchor.id);
+    if (row) scroll.scrollTop += row.getBoundingClientRect().top - anchor.top;
+  }, [capturePage]);
+
+  const loadCaptureDetail = useCallback(async (id: string, background = false) => {
+    if (background && (detailRequestRef.current || reviewSavesRef.current.has(id))) return;
+    detailRequestRef.current?.abort();
+    const controller = new AbortController();
+    detailRequestRef.current = controller;
+    try {
+      const detail = await fetchSigintCaptureDetail(id, controller.signal);
+      if (controller.signal.aborted || selectedCaptureRef.current !== id) return;
+      setCaptureDetail(detail);
+      setCaptureDetailError("");
+    } catch (error) {
+      if (!background && !controller.signal.aborted && selectedCaptureRef.current === id) {
+        setCaptureDetailError(error instanceof Error ? error.message : "Could not load capture detail.");
+      }
+    } finally {
+      if (detailRequestRef.current === controller) {
+        detailRequestRef.current = null;
+        setCaptureDetailLoading(false);
+      }
     }
   }, []);
 
-  const loadCaptures = useCallback(
-    async (background = false) => {
-      const requestId = capturesRequestIdRef.current + 1;
-      capturesRequestIdRef.current = requestId;
-      if (!background) {
-        setCapturesLoading(true);
-      }
-      try {
-        const payload = await fetchSigintCaptures(filters);
-        if (capturesRequestIdRef.current !== requestId) {
-          return;
-        }
-        setCaptureItems(payload.items);
-        setCaptureCounts(payload.counts);
-        setCapturesError("");
-      } catch (error) {
-        if (capturesRequestIdRef.current === requestId) {
-          setCapturesError(error instanceof Error ? error.message : "Could not load capture queue.");
-        }
-      } finally {
-        if (!background && capturesRequestIdRef.current === requestId) {
-          setCapturesLoading(false);
-        }
-      }
-    },
-    [filters],
-  );
-
-  const loadCaptureDetail = useCallback(
-    async (captureSessionId: string, background = false) => {
-      const requestId = detailRequestIdRef.current + 1;
-      detailRequestIdRef.current = requestId;
-      if (!background) {
-        setCaptureDetailLoading(true);
-      }
-      try {
-        const detail = await fetchSigintCaptureDetail(captureSessionId);
-        if (detailRequestIdRef.current !== requestId) {
-          return;
-        }
-        setCaptureDetail(detail);
-        setCaptureDetailError("");
-        setCaptureItems((current) =>
-          current.map((item) => (item.id === detail.id ? detail : item)),
-        );
-      } catch (error) {
-        if (detailRequestIdRef.current === requestId) {
-          setCaptureDetailError(error instanceof Error ? error.message : "Could not load capture detail.");
-        }
-      } finally {
-        if (!background && detailRequestIdRef.current === requestId) {
-          setCaptureDetailLoading(false);
-        }
-      }
-    },
-    [],
-  );
-
   useEffect(() => {
-    void loadCaptures(false);
-  }, [loadCaptures]);
-
-  useEffect(() => {
-    void loadCaptureUniverse();
-  }, [loadCaptureUniverse]);
-
-  useEffect(() => {
-    if (!captureItems.some((item) => item.id === selectedCaptureId)) {
-      setSelectedCaptureId(captureItems[0]?.id ?? "");
-    }
-  }, [captureItems, selectedCaptureId]);
-
-  useEffect(() => {
-    if (!selectedCaptureId) {
-      setCaptureDetail(null);
-      return;
-    }
-    void loadCaptureDetail(selectedCaptureId, false);
-  }, [loadCaptureDetail, selectedCaptureId]);
-
-  useEffect(() => {
-    const captureId = captureDetail?.id ?? "";
-    const draft = reviewDraftRef.current;
-    if (captureId && captureId === lastSavedNoteCaptureIdRef.current) {
-      lastSavedNoteCaptureIdRef.current = "";
-      return;
-    }
-    if (captureId && captureId === draft.captureId && draft.dirty) {
-      return;
-    }
-
-    const status = captureDetail?.reviewStatus ?? "pending";
-    const priority = captureDetail?.reviewPriority ?? "normal";
-    const notes = captureDetail?.reviewNotes ?? "";
-    setReviewStatus(status);
-    setReviewPriority(priority);
-    setReviewNotes(notes);
-    setNoteSaveState("idle");
-    setNoteSaveError("");
-    reviewDraftRef.current = { captureId, status, priority, notes, dirty: false };
-  }, [captureDetail]);
-
-  useEffect(() => {
-    if (tab !== "captures") {
-      return;
-    }
-
-    const selectedSummary = captureItems.find((item) => item.id === selectedCaptureId) ?? null;
-    const shouldPollList = captureItems.some((item) => isAnalysisBusy(item.analysisSummary));
-    const shouldPollDetail =
-      !!selectedCaptureId
-      && !!(
-        (selectedSummary && isAnalysisBusy(selectedSummary.analysisSummary))
-        || (captureDetail && isAnalysisBusy(captureDetail.analysisSummary))
-      );
-
-    if (!shouldPollList && !shouldPollDetail) {
-      return;
-    }
-
-    let cancelled = false;
-    const tick = async () => {
-      if (cancelled || document.visibilityState === "hidden") {
-        return;
-      }
-      await loadCaptures(true);
-      if (!cancelled && shouldPollDetail && selectedCaptureId) {
-        await loadCaptureDetail(selectedCaptureId, true);
-      }
+    if (tab !== "captures") return;
+    let initialApplied = false;
+    const applyFilters = () => {
+      initialApplied = true;
+      void loadCaptures("foreground");
     };
-
-    void tick();
-    const interval = window.setInterval(() => {
-      void tick();
-    }, 2000);
-
+    const initial = window.setTimeout(applyFilters, 180);
+    refreshCapturesRef.current = () => {
+      window.clearTimeout(initial);
+      if (!initialApplied) applyFilters();
+      else void loadCaptures("revalidate");
+    };
+    const tick = () => {
+      if (document.visibilityState === "hidden") return;
+      void loadCaptures("background");
+      if (selectedCaptureRef.current) void loadCaptureDetail(selectedCaptureRef.current, true);
+    };
+    const interval = window.setInterval(tick, CAPTURE_REFRESH_MS);
+    document.addEventListener("visibilitychange", tick);
     return () => {
-      cancelled = true;
+      window.clearTimeout(initial);
       window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+      refreshCapturesRef.current = null;
+      capturesRequestRef.current?.controller.abort();
+      capturesRequestRef.current = null;
     };
-  }, [captureDetail, captureItems, loadCaptureDetail, loadCaptures, selectedCaptureId, tab]);
+  }, [loadCaptureDetail, loadCaptures, tab]);
+
+  useEffect(() => {
+    if (selectedCaptureId && tab === "captures") void loadCaptureDetail(selectedCaptureId);
+    return () => {
+      detailRequestRef.current?.abort();
+      detailRequestRef.current = null;
+    };
+  }, [loadCaptureDetail, selectedCaptureId, tab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1141,140 +1116,85 @@ export function SigintModule({ location }: SigintModuleProps) {
     return () => clearInterval(interval);
   }, [replayPlaying, replayPoints.length]);
 
-  async function handleSaveReview(
-    status = reviewStatus,
-    priority = reviewPriority,
-  ): Promise<void> {
-    if (!captureDetail) {
-      return;
-    }
+  function setReviewDraft(id: string, draft: ReviewDraft): void {
+    const next = new Map(reviewDraftsRef.current);
+    next.set(id, draft);
+    reviewDraftsRef.current = next;
+    setReviewDrafts(next);
+  }
 
-    reviewSaveInFlightRef.current = true;
-    setSavingReview(true);
+  async function saveReview(id: string): Promise<void> {
+    const timer = noteTimersRef.current.get(id);
+    if (timer !== undefined) window.clearTimeout(timer);
+    noteTimersRef.current.delete(id);
+    if (reviewSavesRef.current.has(id)) return;
+    reviewSavesRef.current.add(id);
     try {
-      await noteSaveInFlightRef.current;
-      const notes = reviewDraftRef.current.captureId === captureDetail.id
-        ? reviewDraftRef.current.notes
-        : reviewNotes;
-      const nextDetail = await updateSigintCaptureReview(captureDetail.id, {
-        status,
-        priority: priorityForReviewStatus(status, priority),
-        notes,
-      });
-      reviewDraftRef.current = {
-        captureId: nextDetail.id,
-        status: nextDetail.reviewStatus,
-        priority: nextDetail.reviewPriority,
-        notes: nextDetail.reviewNotes,
-        dirty: false,
-      };
-      const nextSummary = nextDetail as SigintCaptureSummary;
-      setCaptureUniverse((current) =>
-        current.map((item) => (item.id === nextDetail.id ? nextSummary : item)),
-      );
-      const remainsVisible = matchesSigintCaptureFilters(nextSummary, filters);
-      setCaptureDetail(remainsVisible ? nextDetail : null);
-      setCaptureItems((current) => {
-        const nextItems = remainsVisible
-          ? current.map((item) => (item.id === nextDetail.id ? nextSummary : item))
-          : current.filter((item) => item.id !== nextDetail.id);
-        if (!remainsVisible) {
-          setSelectedCaptureId(nextVisibleCaptureId(current, nextDetail.id));
+      // Only one PATCH at a time per capture. Edits made while it is in
+      // flight are sent next; switching captures never reassigns a draft.
+      while (true) {
+        const draft = reviewDraftsRef.current.get(id);
+        if (!draft || draft.state === "saved") break;
+        setReviewDraft(id, { ...draft, state: "saving", error: undefined });
+        try {
+          const detail = await updateSigintCaptureReview(id, draft.input);
+          if (selectedCaptureRef.current === id) {
+            detailRequestRef.current?.abort();
+            setCaptureDetailLoading(false);
+            setCaptureDetailError("");
+            setCaptureDetail(detail);
+          }
+          setCapturePage((page) => ({ ...page, items: page.items.map((item) => item.id === id ? detail : item) }));
+          refreshCapturesRef.current?.();
+          if (reviewDraftsRef.current.get(id)?.input !== draft.input) continue;
+          setReviewDraft(id, { ...draft, state: "saved", error: undefined });
+          break;
+        } catch (error) {
+          if (reviewDraftsRef.current.get(id)?.input !== draft.input) continue;
+          setReviewDraft(id, { ...draft, state: "error", error: error instanceof Error ? error.message : "Could not save the review." });
+          break;
         }
-        setCaptureCounts({
-          total: nextItems.length,
-          pending: nextItems.filter((item) => item.reviewStatus === "pending").length,
-          kept: nextItems.filter((item) => item.reviewStatus === "kept").length,
-          discarded: nextItems.filter((item) => item.reviewStatus === "discarded").length,
-          flagged: nextItems.filter((item) => item.reviewStatus === "flagged").length,
-          withAudio: nextItems.filter((item) => item.audioCapture).length,
-          withRawIq: nextItems.filter((item) => item.rawIqCapture).length,
-        });
-        return nextItems;
-      });
-      void loadCaptures(true);
-    } catch (error) {
-      setCaptureDetailError(error instanceof Error ? error.message : "Could not update the review.");
+      }
     } finally {
-      reviewSaveInFlightRef.current = false;
-      setSavingReview(false);
+      reviewSavesRef.current.delete(id);
     }
   }
 
-  const saveNotes = useCallback((): Promise<void> => {
-    if (reviewSaveInFlightRef.current) return Promise.resolve();
-    if (noteSaveInFlightRef.current) return noteSaveInFlightRef.current;
-    const detail = captureDetail;
-    const draft = reviewDraftRef.current;
-    if (!detail || draft.captureId !== detail.id || !draft.dirty) return Promise.resolve();
+  function editReview(input: SigintReviewUpdateInput, kind: ReviewDraft["kind"]): void {
+    if (!captureDetail) return;
+    const id = captureDetail.id;
+    setReviewDraft(id, { input, kind, state: "dirty" });
+    if (kind === "review") {
+      void saveReview(id);
+      return;
+    }
+    window.clearTimeout(noteTimersRef.current.get(id));
+    noteTimersRef.current.set(id, window.setTimeout(() => void saveReview(id), NOTE_AUTOSAVE_MS));
+  }
 
-    const task = (async () => {
-      while (true) {
-        const currentDraft = reviewDraftRef.current;
-        if (currentDraft.captureId !== detail.id || !currentDraft.dirty) return;
-        const notes = currentDraft.notes;
-        const requestId = noteSaveRequestIdRef.current + 1;
-        noteSaveRequestIdRef.current = requestId;
-        setNoteSaveState("saving");
-        setNoteSaveError("");
-        try {
-          const nextDetail = await updateSigintCaptureReview(detail.id, {
-            status: detail.reviewStatus,
-            priority: detail.reviewPriority,
-            notes,
-          });
-          if (noteSaveRequestIdRef.current !== requestId) return;
-          const latestDraft = reviewDraftRef.current;
-          if (latestDraft.captureId !== nextDetail.id) return;
-          if (latestDraft.notes !== nextDetail.reviewNotes) {
-            setNoteSaveState("dirty");
-            continue;
-          }
-          reviewDraftRef.current = { ...latestDraft, notes: nextDetail.reviewNotes, dirty: false };
-          setCaptureDetail((current) => current?.id === nextDetail.id
-            ? { ...nextDetail, reviewStatus: current.reviewStatus, reviewPriority: current.reviewPriority }
-            : current);
-          setCaptureItems((current) => current.map((item) => item.id === nextDetail.id
-            ? { ...nextDetail, reviewStatus: item.reviewStatus, reviewPriority: item.reviewPriority }
-            : item));
-          setCaptureUniverse((current) => current.map((item) => item.id === nextDetail.id
-            ? { ...nextDetail, reviewStatus: item.reviewStatus, reviewPriority: item.reviewPriority }
-            : item));
-          lastSavedNoteCaptureIdRef.current = nextDetail.id;
-          setReviewNotes(nextDetail.reviewNotes);
-          setNoteSaveState("saved");
-          return;
-        } catch (error) {
-          if (noteSaveRequestIdRef.current !== requestId) return;
-          setNoteSaveState("error");
-          setNoteSaveError(error instanceof Error ? error.message : "Could not save notes.");
-          return;
-        }
-      }
-    })();
-    noteSaveInFlightRef.current = task;
-    void task.finally(() => {
-      if (noteSaveInFlightRef.current === task) noteSaveInFlightRef.current = null;
-    });
-    return task;
-  }, [captureDetail]);
+  function flushDirtyNotes(id: string): void {
+    if (reviewDraftsRef.current.get(id)?.state === "dirty") void saveReview(id);
+  }
 
   useEffect(() => {
-    if (noteSaveState !== "dirty" || savingReview) return;
-    const timeout = window.setTimeout(() => {
-      void saveNotes();
-    }, NOTE_AUTOSAVE_MS);
-    return () => window.clearTimeout(timeout);
-  }, [noteSaveState, reviewNotes, saveNotes, savingReview]);
-
-  useEffect(() => {
+    const drafts = reviewDraftsRef;
+    const timers = noteTimersRef.current;
     const warnAboutUnsavedNotes = (event: BeforeUnloadEvent) => {
-      if (!reviewDraftRef.current.dirty) return;
-      event.preventDefault();
+      if ([...drafts.current.values()].some((draft) => draft.state !== "saved")) event.preventDefault();
     };
     window.addEventListener("beforeunload", warnAboutUnsavedNotes);
-    return () => window.removeEventListener("beforeunload", warnAboutUnsavedNotes);
+    return () => {
+      window.removeEventListener("beforeunload", warnAboutUnsavedNotes);
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
   }, []);
+
+  function changeFilters(update: (previous: SigintCaptureListFilters) => SigintCaptureListFilters): void {
+    setCapturesLoading(true);
+    setCaptureOffset(0);
+    setFilters(update);
+  }
 
   function beginPanelResize(panel: "filters" | "detail", event: ReactMouseEvent<HTMLDivElement>): void {
     event.preventDefault();
@@ -1312,57 +1232,37 @@ export function SigintModule({ location }: SigintModuleProps) {
   const hasActiveCaptureFilters = hasActiveSigintCaptureFilters(filters);
 
   function selectReviewStatus(status: SigintReviewStatus): void {
-    setReviewStatus(status);
-    reviewDraftRef.current = {
-      captureId: captureDetail?.id ?? "",
-      status,
-      priority: status === "discarded" ? "normal" : reviewPriority,
-      notes: reviewNotes,
-      dirty: true,
-    };
-    if (status === "discarded") {
-      setReviewPriority("normal");
-      void handleSaveReview(status, "normal");
-    }
+    editReview({ status, priority: priorityForReviewStatus(status, reviewPriority), notes: reviewNotes }, "review");
   }
 
   function selectReviewPriority(priority: SigintReviewPriority): void {
-    setReviewPriority(priority);
-    reviewDraftRef.current = {
-      captureId: captureDetail?.id ?? "",
-      status: reviewStatus,
-      priority,
-      notes: reviewNotes,
-      dirty: true,
-    };
-    void handleSaveReview(reviewStatus, priority);
+    editReview({ status: reviewStatus, priority, notes: reviewNotes }, "review");
   }
 
   function selectCapture(captureId: string): void {
-    setSelectedCaptureId(captureId);
-    if (narrowLayout) {
-      setLayout((current) => ({ ...current, detailCollapsed: false }));
-    }
+    if (captureId !== selectedCaptureId) flushDirtyNotes(selectedCaptureId);
+    chooseCapture(captureId);
   }
 
   return (
-    <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       {tab === "captures" ? (
         <div className="relative z-40 shrink-0 border-b border-cyan-300/15 bg-[rgba(4,9,17,0.98)] px-3 py-2.5 sm:px-5" data-testid="sigint-global-search">
           <span className="pointer-events-none absolute left-6 top-1/2 -translate-y-1/2 font-mono text-sm text-cyan-300/75 sm:left-8">⌕</span>
           <input
             aria-label="Search all SIGINT evidence text"
             className={cx(CLS_INPUT, "h-10 w-full pl-9 pr-10 font-mono text-[12px]")}
-            placeholder="Search transcripts, decoded MORSE, raw symbols, identifiers, labels or places…"
+            placeholder="Search the capture archive…"
+            title="Search transcripts, decoded MORSE, raw symbols, identifiers, labels or places"
             type="search"
             value={filters.q}
-            onChange={(event) => setFilters((current) => ({ ...current, q: event.target.value }))}
+            onChange={(event) => changeFilters((current) => ({ ...current, q: event.target.value }))}
           />
           {filters.q ? (
             <button
               aria-label="Clear SIGINT evidence search"
               className="absolute right-6 top-1/2 -translate-y-1/2 font-mono text-sm text-[var(--muted)] transition hover:text-white sm:right-8"
-              onClick={() => setFilters((current) => ({ ...current, q: "" }))}
+              onClick={() => changeFilters((current) => ({ ...current, q: "" }))}
               type="button"
             >
               ×
@@ -1373,13 +1273,13 @@ export function SigintModule({ location }: SigintModuleProps) {
       <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {narrowLayout ? (
         <div className="absolute inset-x-0 top-0 z-30 flex items-center gap-2 border-b border-white/[0.07] bg-[rgba(5,11,19,0.97)] px-3 py-2">
-          <button aria-label="Open filters" className={CLS_BTN_GHOST} onClick={() => setLayout((current) => ({ ...current, filtersCollapsed: false }))} type="button">
+          <button aria-label="Open filters" className={CLS_BTN_GHOST} onClick={() => setLayout((current) => ({ ...current, filtersCollapsed: false, detailCollapsed: true }))} type="button">
             Filters
           </button>
           <p className="min-w-0 flex-1 truncate font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
             SIGINT · {captureCounts.total.toLocaleString("en")}
           </p>
-          <button aria-label="Open evidence detail" className={CLS_BTN_GHOST} disabled={!selectedCaptureId} onClick={() => setLayout((current) => ({ ...current, detailCollapsed: false }))} type="button">
+          <button aria-label="Open evidence detail" className={CLS_BTN_GHOST} disabled={!selectedCaptureId} onClick={() => setLayout((current) => ({ ...current, detailCollapsed: false, filtersCollapsed: true }))} type="button">
             Detail
           </button>
         </div>
@@ -1433,7 +1333,11 @@ export function SigintModule({ location }: SigintModuleProps) {
                     ? "border-cyan-300/35 bg-cyan-300/10 text-cyan-100"
                     : "border-white/10 bg-white/[0.03] text-[var(--muted-strong)] hover:border-white/18 hover:bg-white/[0.05]",
                 )}
-                onClick={() => setTab(item.id as SigintCaptureTab)}
+                onClick={() => {
+                  flushDirtyNotes(selectedCaptureId);
+                  setTab(item.id as SigintCaptureTab);
+                  if (narrowLayout) setLayout((current) => ({ ...current, filtersCollapsed: true }));
+                }}
                 type="button"
               >
                 {item.label}
@@ -1463,7 +1367,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                     <button
                       aria-label="Clear all capture filters"
                       className="font-mono text-[10px] uppercase tracking-[0.1em] text-cyan-300 hover:text-cyan-100"
-                      onClick={() => setFilters((current) => resetSigintCaptureFilters(current))}
+                      onClick={() => changeFilters((current) => resetSigintCaptureFilters(current))}
                       type="button"
                     >
                       Clear all
@@ -1509,7 +1413,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                       <button
                         key={view.id}
                         className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1.5 font-mono text-[10px] text-[var(--muted-strong)] transition hover:border-cyan-300/30 hover:bg-cyan-300/[0.07] hover:text-cyan-100"
-                        onClick={() => setFilters((current) => applySigintFilterView(current, view.id))}
+                        onClick={() => changeFilters((current) => applySigintFilterView(current, view.id))}
                         title={view.description}
                         type="button"
                       >
@@ -1520,7 +1424,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                       <span key={view.id} className="inline-flex overflow-hidden rounded-full border border-cyan-300/25 bg-cyan-300/[0.06]">
                         <button
                           className="px-2.5 py-1.5 font-mono text-[10px] text-cyan-100 transition hover:bg-cyan-300/[0.1]"
-                          onClick={() => setFilters({ ...view.filters })}
+                          onClick={() => changeFilters(() => ({ ...view.filters, limit: DEFAULT_CAPTURE_FILTERS.limit }))}
                           type="button"
                         >
                           {view.name}
@@ -1545,7 +1449,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                       <button
                         key={chip.id}
                         className="rounded border border-cyan-300/25 bg-cyan-300/[0.08] px-2 py-1 font-mono text-[10px] text-cyan-100 transition hover:bg-cyan-300/[0.14]"
-                        onClick={() => setFilters((current) => chip.clear(current))}
+                        onClick={() => changeFilters((current) => chip.clear(current))}
                         title={`Remove ${chip.label}`}
                         type="button"
                       >
@@ -1571,7 +1475,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                           : "border-white/[0.07] bg-white/[0.025] text-[var(--muted-strong)] hover:border-white/15 hover:bg-white/[0.05]",
                         option.id === "all" && "col-span-2",
                       )}
-                      onClick={() => setFilters((current) => ({ ...current, reviewStatus: option.id }))}
+                      onClick={() => changeFilters((current) => ({ ...current, reviewStatus: option.id }))}
                       type="button"
                     >
                       <span className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.1em]">
@@ -1601,7 +1505,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                             : "border-cyan-300/35 bg-cyan-300/10 text-cyan-100"
                           : "border-white/[0.08] bg-white/[0.025] text-[var(--muted)] hover:border-white/16 hover:text-[var(--muted-strong)]",
                       )}
-                      onClick={() => setFilters((current) => ({ ...current, analysis: option.id }))}
+                      onClick={() => changeFilters((current) => ({ ...current, analysis: option.id }))}
                       type="button"
                     >
                       {option.label} <span className="opacity-60">{filterOptionCounts.analysis[option.id]}</span>
@@ -1615,7 +1519,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                   <input
                     checked={filters.hasAudio}
                     type="checkbox"
-                    onChange={(event) => setFilters((current) => ({ ...current, hasAudio: event.target.checked }))}
+                    onChange={(event) => changeFilters((current) => ({ ...current, hasAudio: event.target.checked }))}
                   />
                   WAV <span className="ml-auto font-mono text-[10px] text-[var(--muted)]">{filterOptionCounts.media.audio}</span>
                 </label>
@@ -1624,7 +1528,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                   <input
                     checked={filters.hasRawIq}
                     type="checkbox"
-                    onChange={(event) => setFilters((current) => ({ ...current, hasRawIq: event.target.checked }))}
+                    onChange={(event) => changeFilters((current) => ({ ...current, hasRawIq: event.target.checked }))}
                   />
                   Raw IQ <span className="ml-auto font-mono text-[10px] text-[var(--muted)]">{filterOptionCounts.media.rawIq}</span>
                 </label>
@@ -1667,8 +1571,8 @@ export function SigintModule({ location }: SigintModuleProps) {
       <main className={cx("flex min-w-0 flex-1 border-r border-white/8 bg-black/10", narrowLayout && "pt-11")}>
         {tab === "captures" ? (
           <div className="relative flex min-w-0 flex-1 flex-col" data-testid="sigint-capture-queue">
-            <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-2.5">
-              <div className="flex items-center gap-3">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/[0.07] px-3 py-1.5 sm:px-5">
+              <div className="flex items-center gap-2">
                 <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-[var(--muted)]">Queue</p>
                 <span className="font-mono text-[11px] tabular-nums text-[var(--foreground)]">
                   {captureCounts.total.toLocaleString("en")}
@@ -1682,13 +1586,23 @@ export function SigintModule({ location }: SigintModuleProps) {
                   </span>
                 ) : null}
                 {capturesLoading ? <Spinner /> : null}
+                {pagination.offset > 0 || pagination.hasMore ? (
+                  <div className="flex items-center gap-1 font-mono text-[10px]" role="group" aria-label="Capture queue pages">
+                    <button aria-label="Previous page" title="Previous page" className={cx(CLS_BTN_GHOST, "min-h-8 min-w-8 px-1")} disabled={capturesLoading || pagination.offset === 0}
+                      onClick={() => { setCapturesLoading(true); setCaptureOffset(Math.max(0, pagination.offset - pagination.limit)); }} type="button">‹</button>
+                    <span className="whitespace-nowrap tabular-nums text-[var(--muted-strong)]">
+                      {`${Math.floor(pagination.offset / pagination.limit) + 1} / ${Math.max(1, Math.ceil(captureCounts.total / pagination.limit))}`}
+                    </span>
+                    <button aria-label="Next page" title="Next page" className={cx(CLS_BTN_GHOST, "min-h-8 min-w-8 px-1")} disabled={capturesLoading || !pagination.hasMore}
+                      onClick={() => { setCapturesLoading(true); setCaptureOffset(pagination.offset + pagination.limit); }} type="button">›</button>
+                  </div>
+                ) : null}
               </div>
             </div>
+            {capturesError ? <p role="status" className="shrink-0 px-3 py-1 text-xs text-rose-200">{capturesError}</p> : null}
 
-            <div className={cx("min-h-0 flex-1 overflow-y-auto", captureDetail && "pb-40")}>
-              {capturesError ? (
-                <div className="p-5 text-sm text-rose-200">{capturesError}</div>
-              ) : captureItems.length === 0 && !capturesLoading ? (
+            <div ref={captureScrollRef} className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
+              {captureItems.length === 0 && !capturesLoading && !capturesError ? (
                 <div className="p-5 text-sm text-[var(--muted)]">No captures match the current filters.</div>
               ) : (
                 captureItems.map((item) => {
@@ -1696,14 +1610,16 @@ export function SigintModule({ location }: SigintModuleProps) {
                   return (
                     <button
                       key={item.id}
+                      data-capture-row={item.id}
+                      aria-pressed={isActive}
                       className={cx(
-                        "flex w-full flex-col gap-2 border-b border-white/[0.05] px-5 py-3 text-left transition",
+                        "flex w-full flex-col border-b border-white/[0.05] px-3 py-2 text-left transition sm:px-5 sm:py-3",
                         isActive ? "border-l-accent bg-[var(--accent)]/[0.07]" : "border-l-clear hover:bg-white/[0.03]",
                       )}
                       onClick={() => selectCapture(item.id)}
                       type="button"
                     >
-                      <div className="flex items-start justify-between gap-4">
+                      <div className="flex w-full items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className={cx("font-mono text-[9px] uppercase tracking-[0.2em]", moduleTone(item.module))}>
@@ -1730,7 +1646,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 not-empty:mt-1">
                         {item.audioCapture ? (
                           <span className="rounded border border-emerald-300/25 bg-emerald-300/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] text-emerald-100">
                             WAV
@@ -1757,7 +1673,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                         ) : null}
                       </div>
                       {item.transcriptPreview ? (
-                        <div className="rounded border border-white/[0.06] bg-black/15 px-2.5 py-2">
+                        <div className="mt-1 rounded border border-white/[0.06] bg-black/15 px-2.5 py-2">
                           <p className="font-mono text-[8px] uppercase tracking-[0.16em] text-[var(--muted)]">
                             {item.transcriptPreview.language === "morse" ? "Decoded MORSE" : "Transcript"}
                           </p>
@@ -1773,30 +1689,33 @@ export function SigintModule({ location }: SigintModuleProps) {
             </div>
 
             {captureDetail ? (
-              <div
-                className="pointer-events-none absolute inset-x-3 bottom-3 z-20"
-                data-testid="sigint-capture-queue-review-bar"
-              >
-                <div className="pointer-events-auto rounded-xl border border-cyan-300/20 bg-[rgba(5,11,19,0.96)] p-3 shadow-[0_18px_55px_rgba(0,0,0,0.62)] backdrop-blur-md">
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-cyan-100">Review decision</p>
-                    <p aria-live="polite" className="font-mono text-[8px] uppercase tracking-[0.12em] text-[var(--muted)]">
-                      {savingReview ? "Saving…" : "Choose a status"}
-                    </p>
+              <div className="z-20 shrink-0 px-2 pb-2 pt-1 sm:px-3 sm:pb-3" data-testid="sigint-capture-queue-review-bar">
+                <div className="rounded-xl border border-cyan-300/20 bg-[rgba(5,11,19,0.96)] p-2 shadow-[0_8px_24px_rgba(0,0,0,0.36)] sm:p-3">
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <p className="font-mono text-[10px] uppercase tracking-wide text-cyan-100">Review decision</p>
+                    {reviewDraft?.kind === "review" ? (
+                      <div className="flex items-center gap-2 font-mono text-[10px]">
+                        <span aria-live="polite" className={reviewDraft.state === "error" ? "text-rose-200" : "text-[var(--muted-strong)]"}>
+                          {reviewDraft.state === "saved" ? "Review saved" : reviewDraft.state === "error" ? reviewDraft.error : "Saving review…"}
+                        </span>
+                        {reviewDraft.state === "error" ? (
+                          <button className={CLS_BTN_GHOST} onClick={() => void saveReview(captureDetail.id)} type="button">Retry</button>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
-                  <div className="grid grid-cols-4 gap-1.5">
+                  <div className="grid grid-cols-[1fr_.85fr_1fr_1.25fr] gap-1" role="group" aria-label="Review decision">
                     {(["pending", "kept", "flagged", "discarded"] as SigintReviewStatus[]).map((status) => (
                       <button
                         key={status}
                         aria-label={`Review decision: ${status}`}
                         aria-pressed={reviewStatus === status}
                         className={cx(
-                          "rounded-md border px-1.5 py-2 font-mono text-[9px] uppercase tracking-[0.1em] transition",
+                          "min-h-10 rounded-md border px-1 text-[11px] font-medium capitalize transition",
                           reviewStatus === status
                             ? statusTone(status)
                             : "border-white/10 bg-white/[0.03] text-[var(--muted-strong)] hover:border-white/18 hover:bg-white/[0.05]",
                         )}
-                        disabled={savingReview}
                         onClick={() => selectReviewStatus(status)}
                         type="button"
                       >
@@ -1805,21 +1724,20 @@ export function SigintModule({ location }: SigintModuleProps) {
                     ))}
                   </div>
                   {reviewStatus !== "discarded" ? (
-                    <div className="mt-2 flex items-center justify-between gap-3">
-                      <p className="font-mono text-[8px] uppercase tracking-[0.12em] text-[var(--muted)]">Choose priority to save</p>
-                      <div className="flex gap-1.5" role="group" aria-label="Review priority">
+                    <div className="mt-1 flex items-center justify-between gap-2" role="group" aria-label="Review priority">
+                      <p className="font-mono text-[10px] uppercase tracking-wide text-[var(--muted)]">Priority</p>
+                      <div className="flex gap-1">
                         {(["normal", "high"] as SigintReviewPriority[]).map((priority) => (
                           <button
                             key={priority}
                             aria-label={`Review priority: ${priority}`}
                             aria-pressed={reviewPriority === priority}
                             className={cx(
-                              "rounded border px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] transition",
+                              "min-h-9 min-w-14 rounded border px-2 text-[11px] font-medium capitalize transition",
                               reviewPriority === priority
                                 ? "border-amber-300/25 bg-amber-300/10 text-amber-100"
                                 : "border-white/10 bg-white/[0.03] text-[var(--muted-strong)] hover:border-white/18 hover:bg-white/[0.05]",
                             )}
-                            disabled={savingReview}
                             onClick={() => selectReviewPriority(priority)}
                             type="button"
                           >
@@ -1828,9 +1746,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                         ))}
                       </div>
                     </div>
-                  ) : (
-                    <p className="mt-2 font-mono text-[8px] uppercase tracking-[0.12em] text-[var(--muted)]">Discarded saves immediately with no priority</p>
-                  )}
+                  ) : null}
                 </div>
               </div>
             ) : null}
@@ -1900,7 +1816,7 @@ export function SigintModule({ location }: SigintModuleProps) {
       ) : !narrowLayout || !layout.detailCollapsed ? (
       <aside
         className={cx(
-          "flex shrink-0 flex-col bg-[rgba(6,12,20,0.97)]",
+          "flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden bg-[rgba(6,12,20,0.97)]",
           narrowLayout ? "absolute inset-y-0 right-0 z-50 w-full max-w-[34rem] shadow-2xl" : "relative",
         )}
         data-testid="sigint-evidence-detail"
@@ -2209,7 +2125,7 @@ export function SigintModule({ location }: SigintModuleProps) {
                       {noteSaveState === "error" ? (
                         <button
                           className="rounded border border-rose-300/25 bg-rose-300/10 px-2 py-1 font-mono text-[10px] text-rose-100 transition hover:bg-rose-300/15"
-                          onClick={() => void saveNotes()}
+                          onClick={() => void saveReview(captureDetail.id)}
                           title={noteSaveError}
                           type="button"
                         >
@@ -2224,22 +2140,8 @@ export function SigintModule({ location }: SigintModuleProps) {
                       aria-label="Analyst notes"
                       placeholder="Add review notes…"
                       value={reviewNotes}
-                      onBlur={() => {
-                        if (reviewDraftRef.current.dirty) void saveNotes();
-                      }}
-                      onChange={(event) => {
-                        const notes = event.target.value;
-                        setReviewNotes(notes);
-                        setNoteSaveState("dirty");
-                        setNoteSaveError("");
-                        reviewDraftRef.current = {
-                          captureId: captureDetail.id,
-                          status: reviewStatus,
-                          priority: reviewPriority,
-                          notes,
-                          dirty: true,
-                        };
-                      }}
+                      onBlur={() => flushDirtyNotes(captureDetail.id)}
+                      onChange={(event) => editReview({ status: reviewStatus, priority: reviewPriority, notes: event.target.value }, "notes")}
                     />
                     {noteSaveState === "error" && noteSaveError ? (
                       <p className="mt-2 text-xs text-rose-200">{noteSaveError}</p>

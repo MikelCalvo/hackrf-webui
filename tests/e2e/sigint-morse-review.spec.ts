@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { emptySigintFilterOptions } from "../../src/lib/sigint-filters";
 
 const configuredLocation = {
   version: 2,
@@ -153,6 +154,8 @@ test("SIGINT searches and reviews complete MORSE evidence", async ({ page }) => 
       json: {
         items: [summary],
         counts: { total: 1, pending: 1, kept: 0, discarded: 0, flagged: 0, withAudio: 1, withRawIq: 1 },
+        pagination: { offset: 0, limit: 50, hasMore: false },
+        filterOptions: emptySigintFilterOptions(),
       },
     });
   });

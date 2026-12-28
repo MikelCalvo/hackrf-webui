@@ -73,7 +73,16 @@ test("capture storage rejects path traversal before exposing files", async () =>
   assert.match(captureAbsolutePath("2026/01/02/sigint/session-1/audio.wav") ?? "", /data\/captures\/2026\/01\/02\/sigint\/session-1\/audio\.wav$/);
 });
 
-test("SIGINT capture summaries do not expose capture file URLs for traversal paths", async () => {
+const archiveFilters = {
+  module: "all",
+  reviewStatus: "all",
+  analysis: "all",
+  hasAudio: false,
+  hasRawIq: false,
+  q: "",
+} as const;
+
+test("SIGINT capture summaries from a disposable archive", async (t) => {
   const workspace = await mkdtemp(path.join(os.tmpdir(), "hackrf-webui-sigint-test-"));
   const dbPath = path.join(workspace, "app.sqlite");
   const previousDbPath = process.env.HACKRF_WEBUI_DB_PATH;
@@ -99,6 +108,55 @@ test("SIGINT capture summaries do not expose capture file URLs for traversal pat
     const detail = getSigintCaptureDetail("session-1");
     assert.ok(detail);
     assert.equal(detail.audioCapture, null);
+
+    const sqlite = new Database(dbPath);
+    try {
+      const add = sqlite.prepare(`INSERT INTO capture_sessions
+        (id, module, reason, status, started_at_ms, created_at_ms, updated_at_ms, metadata_json)
+        VALUES (?, 'pmr', 'activity', 'completed', ?, 0, 0, ?)`);
+      sqlite.transaction(() => {
+        add.run("old-a", 1, JSON.stringify({ label: "Árchive beacon" }));
+        add.run("old-b", 1, JSON.stringify({ label: "Árchive beacon" }));
+        add.run("old-c", 2, JSON.stringify({ label: "Árchive beacon" }));
+        for (let i = 0; i < 810; i += 1) add.run(`new-${i}`, 1000 + i, null);
+      })();
+      sqlite.prepare(`INSERT INTO capture_reviews
+        (capture_session_id, status, priority, created_at_ms, updated_at_ms)
+        VALUES ('old-b', 'flagged', 'high', 0, 0)`).run();
+      const addTranscript = sqlite.prepare(`INSERT INTO capture_transcripts
+        (id, capture_session_id, engine, text, created_at_ms) VALUES (?, 'old-b', ?, ?, 0)`);
+      addTranscript.run("preview", "a-preview", "Routine text");
+      addTranscript.run("alternate", "z-alternate", "Rare phrase %_");
+    } finally {
+      sqlite.close();
+    }
+
+    await t.test("full archive totals are independent of page size", () => {
+      const result = listSigintCaptureSummaries({ ...archiveFilters, limit: 200 });
+      assert.equal(result.items.length, 200);
+      assert.equal(result.counts.total, 814);
+      assert.equal(result.counts.flagged, 1);
+      assert.equal(result.counts.withAudio, 0);
+    });
+
+    await t.test("search and pagination include old matches in deterministic order", () => {
+      const filters = { ...archiveFilters, q: " áRCHIVE BEACON ", limit: 2 };
+      const first = listSigintCaptureSummaries(filters);
+      const secondPage = { ...filters, offset: 2 };
+      const second = listSigintCaptureSummaries(secondPage);
+      assert.equal(first.counts.total, 3);
+      assert.equal(second.counts.total, 3);
+      assert.deepEqual(first.items.map((item) => item.id), ["old-c", "old-b"]);
+      assert.deepEqual(second.items.map((item) => item.id), ["old-a"]);
+    });
+
+    await t.test("historical review filters and non-preview transcripts work together", () => {
+      const flagged = listSigintCaptureSummaries({ ...archiveFilters, reviewStatus: "flagged", limit: 20 });
+      assert.deepEqual(flagged.items.map((item) => item.id), ["old-b"]);
+      const result = listSigintCaptureSummaries({ ...archiveFilters, reviewStatus: "flagged", q: "RARE PHRASE %_", limit: 20 });
+      assert.deepEqual(result.items.map((item) => item.id), ["old-b"]);
+      assert.equal(result.counts.total, 1);
+    });
   } finally {
     if (previousDbPath === undefined) {
       delete process.env.HACKRF_WEBUI_DB_PATH;

@@ -1,4 +1,4 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import type {
   SigintAnalysisSummary,
@@ -14,7 +14,7 @@ import type {
   SigintTrackKind,
   SigintTrackSummaryResponse,
 } from "@/lib/sigint";
-import { matchesSigintCaptureFilters } from "@/lib/sigint-filters";
+import { emptySigintFilterOptions } from "@/lib/sigint-filters";
 import { AUDIO_ANALYSIS_ENGINE } from "@/server/analysis-worker";
 import { appDb, sqliteDb } from "@/server/db/client";
 import {
@@ -425,7 +425,9 @@ function buildCaptureSummary(
 
 function buildCaptureSearchText(item: SigintCaptureSummary): string {
   return [
+    item.id,
     item.label,
+    item.reviewNotes,
     item.module,
     item.reason,
     item.locationLabel,
@@ -450,22 +452,9 @@ function buildCaptureSearchText(item: SigintCaptureSummary): string {
     .toLowerCase();
 }
 
-function matchesCaptureFilters(item: SigintCaptureSummary, filters: SigintCaptureListFilters): boolean {
-  if (!matchesSigintCaptureFilters(item, filters)) {
-    return false;
-  }
-  if (filters.q) {
-    const q = filters.q.trim().toLowerCase();
-    if (q && !buildCaptureSearchText(item).includes(q)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
 function loadCaptureContext(
   sessions: Array<typeof captureSessions.$inferSelect>,
+  query = "",
 ): {
   burstsById: Map<string, typeof burstEvents.$inferSelect>;
   eventsById: Map<string, typeof activityEvents.$inferSelect>;
@@ -475,26 +464,11 @@ function loadCaptureContext(
   tagCountBySessionId: Map<string, number>;
   transcriptCountBySessionId: Map<string, number>;
   transcriptPreviewBySessionId: Map<string, SigintTranscriptPreview>;
+  matchingTranscriptIds: Set<string>;
   analysisJobCountBySessionId: Map<string, number>;
   analysisSummaryBySessionId: Map<string, SigintAnalysisSummary>;
   morseSummaryBySessionId: Map<string, SigintMorseSummary>;
 } {
-  if (sessions.length === 0) {
-    return {
-      burstsById: new Map(),
-      eventsById: new Map(),
-      reviewBySessionId: new Map(),
-      audioBySessionId: new Map(),
-      rawIqBySessionId: new Map(),
-      tagCountBySessionId: new Map(),
-      transcriptCountBySessionId: new Map(),
-      transcriptPreviewBySessionId: new Map(),
-      analysisJobCountBySessionId: new Map(),
-      analysisSummaryBySessionId: new Map(),
-      morseSummaryBySessionId: new Map(),
-    };
-  }
-
   const sessionIds = sessions.map((session) => session.id);
   const burstIds = sessions
     .map((session) => session.burstEventId)
@@ -536,9 +510,10 @@ function loadCaptureContext(
     .all();
   const findings = jobs.length > 0
     ? appDb
-      .select()
-      .from(analysisFindings)
-      .where(inArray(analysisFindings.analysisJobId, jobs.map((job) => job.id)))
+      .select({ finding: analysisFindings })
+      .from(analysisJobs)
+      .innerJoin(analysisFindings, eq(analysisFindings.analysisJobId, analysisJobs.id))
+      .where(inArray(analysisJobs.captureSessionId, sessionIds))
       .all()
     : [];
 
@@ -563,7 +538,15 @@ function loadCaptureContext(
 
   const transcriptCountBySessionId = new Map<string, number>();
   const transcriptPreviewBySessionId = new Map<string, SigintTranscriptPreview>();
+  const matchingTranscriptIds = new Set<string>();
   for (const transcript of transcripts) {
+    if (query && !matchingTranscriptIds.has(transcript.captureSessionId)
+      && [transcript.text, transcript.engine].some((value) => value.toLowerCase().includes(query))) {
+      matchingTranscriptIds.add(transcript.captureSessionId);
+    } else if (query && !matchingTranscriptIds.has(transcript.captureSessionId)) {
+      const rawMorse = stringOrNull(parseJsonRecord(transcript.segmentsJson)?.rawMorse);
+      if (rawMorse?.toLowerCase().includes(query)) matchingTranscriptIds.add(transcript.captureSessionId);
+    }
     transcriptCountBySessionId.set(
       transcript.captureSessionId,
       (transcriptCountBySessionId.get(transcript.captureSessionId) ?? 0) + 1,
@@ -587,7 +570,7 @@ function loadCaptureContext(
   }
 
   const findingsByJobId = new Map<string, Array<typeof analysisFindings.$inferSelect>>();
-  for (const finding of findings) {
+  for (const { finding } of findings) {
     const current = findingsByJobId.get(finding.analysisJobId) ?? [];
     current.push(finding);
     findingsByJobId.set(finding.analysisJobId, current);
@@ -610,54 +593,86 @@ function loadCaptureContext(
     tagCountBySessionId,
     transcriptCountBySessionId,
     transcriptPreviewBySessionId,
+    matchingTranscriptIds,
     analysisJobCountBySessionId,
     analysisSummaryBySessionId,
     morseSummaryBySessionId,
   };
 }
 
+const CAPTURE_SCAN_BATCH = 128;
+
 export function listSigintCaptureSummaries(
   filters: SigintCaptureListFilters,
 ): SigintCaptureListResponse {
-  const sessions = appDb
-    .select()
-    .from(captureSessions)
-    .orderBy(desc(captureSessions.startedAtMs))
-    .limit(Math.max(50, Math.min(filters.limit * 4, 800)))
-    .all();
-  const context = loadCaptureContext(sessions);
+  const limit = Number.isFinite(filters.limit) ? Math.max(1, Math.min(Math.trunc(filters.limit), 500)) : 200;
+  const offset = Number.isSafeInteger(filters.offset) ? Math.max(0, filters.offset ?? 0) : 0;
+  const query = filters.q.trim().toLowerCase();
+  const counts = { total: 0, pending: 0, kept: 0, discarded: 0, flagged: 0, withAudio: 0, withRawIq: 0 };
+  const filterOptions = emptySigintFilterOptions();
+  const items: SigintCaptureSummary[] = [];
+  const moduleFilter = filters.module === "all" ? undefined : eq(captureSessions.module, filters.module);
 
-  const items = sessions
-    .map((session) =>
-      buildCaptureSummary(session, {
-        burst: session.burstEventId ? (context.burstsById.get(session.burstEventId) ?? null) : null,
-        event: session.activityEventId ? (context.eventsById.get(session.activityEventId) ?? null) : null,
-        review: context.reviewBySessionId.get(session.id) ?? null,
-        audioFile: context.audioBySessionId.get(session.id) ?? null,
-        rawIqFile: context.rawIqBySessionId.get(session.id) ?? null,
-        tagCount: context.tagCountBySessionId.get(session.id) ?? 0,
-        transcriptCount: context.transcriptCountBySessionId.get(session.id) ?? 0,
-        analysisJobCount: context.analysisJobCountBySessionId.get(session.id) ?? 0,
-        analysisSummary: context.analysisSummaryBySessionId.get(session.id) ?? emptyAnalysisSummary(),
-        transcriptPreview: context.transcriptPreviewBySessionId.get(session.id) ?? null,
-        morseSummary: context.morseSummaryBySessionId.get(session.id) ?? null,
-      }),
-    )
-    .filter((item) => matchesCaptureFilters(item, filters))
-    .slice(0, Math.max(1, Math.min(filters.limit, 500)));
+  // Keep the result and facet counts on the same read snapshot. Scan in keyset
+  // batches so only the requested page and one batch of context stay in memory.
+  return sqliteDb.transaction(() => {
+    let cursor: { startedAtMs: number; id: string } | undefined;
+    while (true) {
+      const sessions = appDb
+        .select()
+        .from(captureSessions)
+        .where(and(moduleFilter, cursor && sql`(${captureSessions.startedAtMs}, ${captureSessions.id}) < (${cursor.startedAtMs}, ${cursor.id})`))
+        .orderBy(desc(captureSessions.startedAtMs), desc(captureSessions.id))
+        .limit(CAPTURE_SCAN_BATCH)
+        .all();
+      if (sessions.length === 0) break;
+      const context = loadCaptureContext(sessions, query);
+      for (const session of sessions) {
+        const item = buildCaptureSummary(session, {
+          burst: session.burstEventId ? (context.burstsById.get(session.burstEventId) ?? null) : null,
+          event: session.activityEventId ? (context.eventsById.get(session.activityEventId) ?? null) : null,
+          review: context.reviewBySessionId.get(session.id) ?? null,
+          audioFile: context.audioBySessionId.get(session.id) ?? null,
+          rawIqFile: context.rawIqBySessionId.get(session.id) ?? null,
+          tagCount: context.tagCountBySessionId.get(session.id) ?? 0,
+          transcriptCount: context.transcriptCountBySessionId.get(session.id) ?? 0,
+          analysisJobCount: context.analysisJobCountBySessionId.get(session.id) ?? 0,
+          analysisSummary: context.analysisSummaryBySessionId.get(session.id) ?? emptyAnalysisSummary(),
+          transcriptPreview: context.transcriptPreviewBySessionId.get(session.id) ?? null,
+          morseSummary: context.morseSummaryBySessionId.get(session.id) ?? null,
+        });
+        if (query && !context.matchingTranscriptIds.has(item.id) && !buildCaptureSearchText(item).includes(query)) continue;
 
-  return {
-    items,
-    counts: {
-      total: items.length,
-      pending: items.filter((item) => item.reviewStatus === "pending").length,
-      kept: items.filter((item) => item.reviewStatus === "kept").length,
-      discarded: items.filter((item) => item.reviewStatus === "discarded").length,
-      flagged: items.filter((item) => item.reviewStatus === "flagged").length,
-      withAudio: items.filter((item) => item.audioCapture).length,
-      withRawIq: items.filter((item) => item.rawIqCapture).length,
-    },
-  };
+        const review = filters.reviewStatus === "all" || filters.reviewStatus === item.reviewStatus;
+        const { status, classification, voiceDetected } = item.analysisSummary;
+        const analysisKind = status === "completed" ? classification : status;
+        const voice = status === "completed" && voiceDetected === true;
+        const analysis = filters.analysis === "all" || (filters.analysis === "voice" ? voice : filters.analysis === analysisKind);
+        const audio = !filters.hasAudio || !!item.audioCapture;
+        const iq = !filters.hasRawIq || !!item.rawIqCapture;
+        if (analysis && audio && iq) {
+          filterOptions.reviewStatus.all++;
+          filterOptions.reviewStatus[item.reviewStatus]++;
+        }
+        if (review && audio && iq) {
+          filterOptions.analysis.all++;
+          if (voice) filterOptions.analysis.voice++;
+          if (analysisKind && analysisKind !== "none") filterOptions.analysis[analysisKind]++;
+        }
+        if (review && analysis && iq && item.audioCapture) filterOptions.media.audio++;
+        if (review && analysis && audio && item.rawIqCapture) filterOptions.media.rawIq++;
+        if (!review || !analysis || !audio || !iq) continue;
+        if (counts.total >= offset && items.length < limit) items.push(item);
+        counts.total++;
+        counts[item.reviewStatus]++;
+        if (item.audioCapture) counts.withAudio++;
+        if (item.rawIqCapture) counts.withRawIq++;
+      }
+      if (sessions.length < CAPTURE_SCAN_BATCH) break;
+      cursor = sessions.at(-1);
+    }
+    return { items, counts, pagination: { offset, limit, hasMore: items.length > 0 && offset + items.length < counts.total }, filterOptions };
+  })();
 }
 
 export function getSigintCaptureDetail(captureSessionId: string): SigintCaptureDetail | null {

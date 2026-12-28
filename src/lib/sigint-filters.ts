@@ -26,6 +26,14 @@ export type SigintFilterOptionCounts = {
   };
 };
 
+export function emptySigintFilterOptions(): SigintFilterOptionCounts {
+  return {
+    reviewStatus: { all: 0, pending: 0, kept: 0, flagged: 0, discarded: 0 },
+    analysis: { all: 0, voice: 0, speech: 0, noise: 0, unknown: 0, queued: 0, running: 0, failed: 0 },
+    media: { audio: 0, rawIq: 0 },
+  };
+}
+
 export type SigintSavedFilterView = {
   id: string;
   name: string;

@@ -22,9 +22,8 @@ test("review decisions render over the capture queue and do not expose a save bu
 
   assert.ok(queueBar > 0);
   assert.ok(evidenceDetail > queueBar);
-  assert.doesNotMatch(source, /Save review/);
-  assert.match(source, /Choose priority to save/);
-  assert.match(source, /Discarded saves immediately with no priority/);
+  assert.doesNotMatch(source, /Save review|Choose priority to save/);
+  assert.match(source, /Review saved/);
 });
 
 test("capture filters do not duplicate the app module navigation", async () => {

@@ -180,6 +180,8 @@ export type SigintCaptureListResponse = {
     withAudio: number;
     withRawIq: number;
   };
+  pagination: { offset: number; limit: number; hasMore: boolean };
+  filterOptions: import("@/lib/sigint-filters").SigintFilterOptionCounts;
 };
 
 export type SigintCaptureListFilters = {
@@ -190,6 +192,7 @@ export type SigintCaptureListFilters = {
   hasRawIq: boolean;
   q: string;
   limit: number;
+  offset?: number;
 };
 
 export type SigintReviewUpdateInput = {
@@ -235,6 +238,7 @@ function ensureOk(response: Response): Promise<Response> {
 
 export async function fetchSigintCaptures(
   filters: Partial<SigintCaptureListFilters> = {},
+  signal?: AbortSignal,
 ): Promise<SigintCaptureListResponse> {
   const params = new URLSearchParams();
   if (filters.module && filters.module !== "all") {
@@ -259,15 +263,19 @@ export async function fetchSigintCaptures(
     params.set("limit", String(filters.limit));
   }
 
+  if (filters.offset) params.set("offset", String(filters.offset));
+
   const response = await apiFetch(`/api/sigint/captures?${params.toString()}`, {
     cache: "no-store",
+    signal,
   });
   return ensureOk(response).then((res) => res.json()) as Promise<SigintCaptureListResponse>;
 }
 
-export async function fetchSigintCaptureDetail(captureSessionId: string): Promise<SigintCaptureDetail> {
+export async function fetchSigintCaptureDetail(captureSessionId: string, signal?: AbortSignal): Promise<SigintCaptureDetail> {
   const response = await apiFetch(`/api/sigint/captures/${encodeURIComponent(captureSessionId)}`, {
     cache: "no-store",
+    signal,
   });
   return ensureOk(response).then((res) => res.json()) as Promise<SigintCaptureDetail>;
 }
