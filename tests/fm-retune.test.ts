@@ -332,6 +332,79 @@ test("a missing ACK ends automatic seek without further RF writes and allows exp
   assert.equal(current().state, "active");
 });
 
+async function cancelSelection(t: TestContext) {
+  const receiver = await nativeCommands(t);
+  const { sqliteDb } = await import("@/server/db/client");
+  sqliteDb.exec("DELETE FROM station_recents");
+  const recents = () => sqliteDb.prepare("SELECT source_id AS id FROM station_recents ORDER BY sequence DESC").all();
+  await receiver.fm.update({ seek: 1 });
+  stepClock(t, 1800);
+  assert.equal(receiver.current().pendingStation?.id, "dial:100500000");
+  assert.equal(receiver.stdin.read().toString(), "FREQ 100500000\n");
+  await receiver.fm.update({ seek: 0 });
+  stepClock(t, 6000);
+  assert.equal(receiver.current().state, "error");
+  assert.equal(receiver.current().seeking, null);
+  assert.equal(receiver.current().audioAvailable, false);
+  assert.equal(receiver.stdin.read(), null);
+  return { ...receiver, recents };
+}
+
+test("cancelled final FM selection survives timeout and late ACK without playing or saving the target", async (t) => {
+  const { current, confirm, stdin, recents, streamId } = await cancelSelection(t);
+  confirm(100.5);
+  stepClock(t, 300);
+  assert.equal(current().audioAvailable, false);
+  assert.deepEqual(recents(), []);
+  assert.equal(stdin.read().toString(), "FREQ 99900000\n");
+  assert.deepEqual(current().pendingStation, first);
+  stepClock(t, 6000); // Even a delayed restoration is not a new listening choice.
+  assert.equal(current().state, "error");
+  confirm(99.9);
+  stepClock(t, 600);
+  assert.equal(current().streamId, streamId);
+  assert.equal(current().audioAvailable, true);
+  assert.deepEqual(current().activeStation, first);
+  assert.deepEqual(recents(), []);
+});
+
+test("cancelled final FM selection with an ACK between ticks cannot pollute a manual retry", async (t) => {
+  const { fm, confirm, current, recents, stdin, streamId } = await cancelSelection(t);
+  confirm(100.5);
+  await fm.update({ station: { ...next, freqMhz: 101.3 } });
+  stepClock(t, 900);
+  assert.notEqual(current().streamId, streamId);
+  assert.equal(current().activeStation?.freqMhz, 101.3);
+  assert.deepEqual(recents(), [{ id: next.id }]);
+  assert.equal(stdin.read(), null);
+});
+
+test("cancelled final FM selection stays silent if restoring the origin is rejected", async (t) => {
+  const { fm, confirm, reject, current, recents } = await cancelSelection(t);
+  confirm(100.5);
+  stepClock(t, 300);
+  reject(99.9);
+  stepClock(t, 900);
+  assert.equal(current().audioAvailable, false);
+  assert.equal(current().state, "error");
+  assert.match(current().lastError ?? "", /restore/i);
+  assert.deepEqual(recents(), []);
+  await fm.update({ station: first });
+  stepClock(t, 900);
+  assert.equal(current().audioAvailable, true);
+  assert.deepEqual(current().activeStation, first);
+});
+
+test("cancelled final FM selection with a late rejection already on the origin needs no write", async (t) => {
+  const { current, reject, stdin, recents } = await cancelSelection(t);
+  reject(100.5);
+  stepClock(t, 600);
+  assert.equal(current().audioAvailable, true);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(stdin.read(), null);
+  assert.deepEqual(recents(), []);
+});
+
 test("no signal scan is finite and returns to the original frequency", async (t) => {
   const { fm, current } = await simulatedFm(t);
   const { hackrfService } = await import("@/server/hackrf");

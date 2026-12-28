@@ -36,7 +36,7 @@ The dial covers 64 to 108 MHz. Typing alone does not tune. Press Enter or **Tune
 
 The double arrows search for a persistent peak with occupied bandwidth in fresh WFM spectra. They do not walk the catalog or identify the broadcaster. A search needs an active FM session. It interrupts listening and clears replay. **Stop** on the dial cancels the search; **Stop** on the RX bar ends the session. Searching runs on the server for up to 20 seconds plus time to settle an outstanding change or return to the original station. A busy band, weak signals, the LO spur mask or changing conditions can cause false hits or missed stations. Fine-tune the result if needed.
 
-Send `PATCH /api/radio/sessions/{id}` with only `{"seek":1}` for up, `{"seek":-1}` for down or `{"seek":0}` to cancel. A search uses the current FM stream. The snapshot reports `seeking`, `seekMessage`, and the active and pending stations. Cancellation waits for a pending native reply before attempting to restore the starting frequency. The app does not guess whether an unacknowledged change succeeded.
+Send `PATCH /api/radio/sessions/{id}` with only `{"seek":1}` for up, `{"seek":-1}` for down or `{"seek":0}` to cancel. A search uses the current FM stream. The snapshot reports `seeking`, `seekMessage`, and the active and pending stations. Cancellation waits for a pending native reply before attempting to restore the starting frequency. A timeout does not undo cancellation. The receiver stays silent until the original station is confirmed, or you explicitly tune again. A cancelled result is never added to Recents.
 
 Read the meter below the spectrum controls while FM is active:
 

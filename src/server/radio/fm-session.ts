@@ -113,7 +113,7 @@ export class FmSession {
       streamId: this.streamId,
       telemetry: this.telemetry,
       spectrum: this.spectrum,
-      seeking: this.search?.direction ?? null,
+      seeking: this.state === "error" ? null : this.search?.direction ?? null,
       seekMessage: this.seekMessage,
       audioAvailable: !this.search && this.streamId !== null && this.state !== "error",
       message,
@@ -133,8 +133,11 @@ export class FmSession {
   }
 
   private publishError(message: string, recoverable = false): void {
-    // A failed in-place retune is one incident, not a persistent stream failure.
-    this.search = null;
+    // A timeout ends the visible search but does not invalidate a native
+    // command. Keep its cancellation/rollback until ACK, retry or stop.
+    const awaitingRollback = this.retuneStartedAt !== null &&
+      (this.search?.stage === "cancel" || this.search?.stage === "restore");
+    if (!awaitingRollback) this.search = null;
     if (!recoverable) {
       this.lastError = message;
       this.state = "error";
@@ -224,11 +227,14 @@ export class FmSession {
       return this.getSnapshot();
     }
     if (this.search && !patch.station) throw new Error("Cancel the FM search before changing gain.");
+    // A manual selection supersedes an outstanding search. Retire that
+    // stream instead of settling its ACK as a new manual listening choice.
+    const replaceSearch = !!this.search && !!this.pendingStation;
     this.search = null;
     this.seekMessage = "";
     // A native acknowledgement can arrive between two updates, before tick().
     // Reconcile it before comparing the target or overwriting the rollback station.
-    if (this.pendingStation) this.settleRetune(hackrfService.getStatus().activeStream);
+    if (this.pendingStation && !replaceSearch) this.settleRetune(hackrfService.getStatus().activeStream);
     const nextControls = patch.controls ?? this.request.controls;
     const nextStation = patch.station ?? this.request.station;
     const controlsChanged = !sameControls(nextControls, this.request.controls);
@@ -239,7 +245,7 @@ export class FmSession {
 
     // Repeating a timed-out command must replace the unconfirmed native
     // stream: its eventual reply cannot be attributed to a second command.
-    const retry = this.state === "error" && !!patch.station;
+    const retry = replaceSearch || (this.state === "error" && !!patch.station);
     if (!controlsChanged && !stationChanged && !retry) {
       if (!this.pendingStation) this.publishSnapshot(`${streamLabel(this.request.station)} remains on air.`);
       return this.getSnapshot();
@@ -380,6 +386,7 @@ export class FmSession {
   // command must never take the manual tune fallback of starting a new stream.
   private moveSearch(target: RadioSessionFmStation) {
     if (!this.streamId || !hackrfService.retune(hzOf(target), streamLabel(target), "wfm", null, this.streamId)) {
+      if (this.search?.stage === "restore") return this.failRestore();
       this.publishError("FM search stopped: the receiver is not ready.", true);
       return;
     }
@@ -389,6 +396,11 @@ export class FmSession {
     this.retuneStartedAt = Date.now();
     this.telemetry = this.spectrum = null;
     this.publishSnapshot(this.buildMessage(target));
+  }
+
+  private failRestore() {
+    this.seekMessage = "Could not restore the original frequency. Select a station to retry or stop the receiver.";
+    this.publishError(this.seekMessage);
   }
 
   private restoreOrigin() {
@@ -468,7 +480,10 @@ export class FmSession {
         this.restoreOrigin();
         return true;
       }
-      if (this.search) this.seekMessage = "Could not restore the original frequency.";
+      if (this.search) {
+        this.failRestore();
+        return true;
+      }
       this.publishError(`Could not tune to ${target.freqMhz} MHz. Still listening at ${this.activeStation.freqMhz} MHz.`, true);
     }
     return true;
@@ -505,6 +520,9 @@ export class FmSession {
       return;
     }
 
+    // A rejected restore leaves the receiver on the cancelled frequency.
+    // Ordinary telemetry must not unmute it before a deliberate retry.
+    if (this.state === "error") return;
     if (!activeStream || (this.streamId && activeStream.id !== this.streamId)) {
       if (this.search) {
         this.publishError("FM search stopped: the receiver stream is unavailable.");
