@@ -17,7 +17,7 @@ test("FM multiplex decodes checked RDS groups only on a listening frequency, wit
   const run = spawnSync(exe, [], { timeout: 20000 });
   const stderr = run.stderr.toString();
   assert.equal(run.status, 0, stderr);
-  const [, origin, seek, listen, invalid] = stderr.trimEnd().split(/@\w+\n?/).map((s) => s.trim());
+  const [, origin, seek, listen, invalid, direct] = stderr.trimEnd().split(/@\w+\n?/).map((s) => s.trim());
   assert.equal(seek, "");
   assert.equal(invalid, "");
   const expected = ["E123,04A0,E102,4142", "E123,0CA1,E123,4344", "E123,24A0,534F,4E47", "E123,2CA0,E123,4142"];
@@ -27,5 +27,10 @@ test("FM multiplex decodes checked RDS groups only on a listening frequency, wit
     assert.equal(line, `RDS freq=99900000 blocks=${expected[(i + 1) % 4]}`);
   }
   assert.deepEqual(listen.split("\n"), Array(4).fill("RDS freq=100500000 blocks=EF09,04A0,E100,5258"));
-  assert.ok(run.stdout.length > 260000 && run.stdout.length < 275000, "only the listening windows produce audio");
+  assert.deepEqual(direct.split("\n"), Array(3).fill("RDS freq=88000000 blocks=EF09,04A0,E100,5258"));
+  const audioOnly = spawnSync(exe, ["audio-only"], { timeout: 20000 });
+  assert.equal(audioOnly.status, 0, audioOnly.stderr.toString());
+  assert.doesNotMatch(audioOnly.stderr.toString(), /RDS freq=/);
+  assert.ok(run.stdout.length > 330000 && run.stdout.length < 340000, "only the listening windows produce audio");
+  assert.ok(run.stdout.equals(audioOnly.stdout), "the metadata branch must be bit-transparent to audio");
 });

@@ -16,7 +16,8 @@ static const uint32_t groups[][4] = {
 
 static void feed(stream_state_t *s, int source, double ppm, double seconds)
 {
-    static uint8_t bytes[32768];
+    static uint8_t bytes[262144];
+    const int chunk = source == 5 ? (int)sizeof(bytes) : 32768;
     hackrf_transfer transfer = {.rx_ctx=s, .buffer=bytes, .buffer_length=sizeof(bytes)};
     double phase = 0.41, sign = -1;
     int prev = -1;
@@ -45,7 +46,7 @@ static void feed(stream_state_t *s, int source, double ppm, double seconds)
         phase = remainder(phase + 2 * M_PI * hz / s->sample_rate, 2 * M_PI);
         bytes[pos++] = (uint8_t)(int8_t)round(80 * cos(phase));
         bytes[pos++] = (uint8_t)(int8_t)round(80 * sin(phase));
-        if (pos == (int)sizeof(bytes) || n + 1 == total) {
+        if (pos == chunk || n + 1 == total) {
             transfer.valid_length = pos;
             assert(rx_callback(&transfer) == 0);
             pos = 0;
@@ -53,13 +54,14 @@ static void feed(stream_state_t *s, int source, double ppm, double seconds)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    const bool audio_only = argc == 2 && !strcmp(argv[1], "audio-only");
     stream_state_t s = {0};
     s.mode = DEMOD_WFM;
     s.freq_hz = 99900000;
     s.audio_gain = 1;
-    s.report_interval_samples = 1000000;
+    s.report_interval_samples = audio_only ? 0 : 1000000;
     s.queue_depth = 4;
     assert(configure_mode(&s) == 0);
     fprintf(stderr, "@origin\n");
@@ -75,6 +77,14 @@ int main(void)
     feed(&s, 2, 0, 0.56);
     feed(&s, 3, 0, 0.55);
     feed(&s, 4, 0, 0.29);
+    // A normal tune changes the RDS generation without toggling the PCM
+    // seek fence. Model four full USB buffers queued from the old station.
+    fprintf(stderr, "@direct\n");
+    s.rds_generation = 2;
+    s.freq_hz = 88000000;
+    feed(&s, 5, 0, 4 * 131072.0 / 2000000);
+    assert(!s.rds_enabled);
+    feed(&s, 1, 0, 0.4);
     cleanup_state(&s);
     return 0;
 }
