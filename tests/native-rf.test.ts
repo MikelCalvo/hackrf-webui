@@ -16,6 +16,12 @@ test("native WFM DSP measures IQ rails before gain and resets counters every rep
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const exe = path.join(dir, "receiver");
   execFileSync("cc", ["-std=c11", "-O2", "tests/native-rf.c", "-o", exe, ...flags.stdout.trim().split(/\s+/), "-lm"]);
+  for (const offset of [-125000, 125000]) {
+    const tone = spawnSync(exe, [String(offset)], { encoding: "utf8", timeout: 5000 });
+    assert.equal(tone.status, 0, tone.stderr);
+    const peak = parseSpectrumFrameLine(tone.stderr.trim().split("\n")[3])!;
+    assert.equal(peak.peakIndex, 64 + offset / 15625, "lower frequencies belong to the left of the dial");
+  }
   const dsp = spawnSync(exe, [], { encoding: "utf8", timeout: 5000 });
   assert.equal(dsp.status, 0, dsp.stderr);
   assert.equal(dsp.stdout, "");
