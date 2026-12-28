@@ -274,7 +274,12 @@ async function failListeningStorageOnDemand(page: Page) {
 const storedListeningPreferences = (page: Page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "null"), listeningPrefsKey);
 
 async function tuneListeningTestFm(page: Page) {
-  await page.getByRole("textbox", { name: "Dial frequency in MHz" }).fill("99.9");
+  // Wait for the Bilbao catalog to initialize the controlled dial. Its first
+  // station can otherwise replace the selection mid-fill (e.g. 88.0099.9).
+  const dial = page.getByRole("textbox", { name: "Dial frequency in MHz" });
+  await expect(dial).toHaveValue("88.00");
+  await dial.fill("99.9");
+  await expect(dial).toHaveValue("99.9");
   await page.getByRole("button", { name: "Tune dial" }).click();
   await expect(page.getByRole("region", activeBar)).toContainText("99.9 MHz");
 }
