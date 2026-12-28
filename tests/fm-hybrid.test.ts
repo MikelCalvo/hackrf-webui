@@ -1,0 +1,88 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { FmRds } from "../src/lib/fm-rds";
+import type { FmReceptionRecord } from "../src/lib/fm-survey";
+import type { FmSessionSnapshot } from "../src/lib/radio-session";
+import type { FavoriteStation } from "../src/lib/station-library";
+import type { FmStation } from "../src/lib/types";
+
+const modulePath: string = "../src/lib/fm-hybrid";
+const api = (): Promise<typeof import("../src/lib/fm-hybrid")> => import(modulePath).catch((error) => {
+  if (error.code === "ERR_MODULE_NOT_FOUND") assert.fail("The FM hybrid projection is not available");
+  throw error;
+});
+const site = { key: "city:es-bilbao", label: "Bilbao, ES" };
+const scope = { cityId: "es-bilbao", cityName: "Bilbao", countryId: "spain" };
+const hz = 88_000_000;
+function station(id: string, name: string, cityId = scope.cityId, freqHz = hz): FmStation {
+  return { id, name, freqMhz: freqHz / 1e6, description: "Programmed notes", tags: [], source: "Fixture", verifiedAt: "", curated: true,
+    location: { cityId, cityName: cityId === scope.cityId ? "Bilbao" : "Another city", countryId: "spain", countryName: "Spain", countryCode: "ES", regionId: "europe", regionName: "Europe", label: "Spain" } };
+}
+const preset = station("catalog", "Original program");
+const manual = { ...station("custom-preset", "My label", "spain-bilbao-123", 99_100_000), curated: false,
+  location: { ...preset.location, cityId: "spain-bilbao-123" } };
+const firstAt = 1_700_000_000_000;
+const idOne = { pi: "E124", names: ["FRAGMENT", "SECOND"], alternativeFrequenciesHz: [93_900_000], firstAt, lastAt: firstAt + 1000 };
+const idTwo = { ...idOne, pi: "F135", names: ["OTHER"], alternativeFrequenciesHz: [] };
+const record: FmReceptionRecord = { freqHz: hz, firstAt, lastAt: firstAt + 2000, bestSnrDb: 20.5, identities: [idOne, idTwo] };
+const favorite = (freqHz: number, label: string, sourceId = "saved"): FavoriteStation => ({ module: "fm", freqHz, label, sourceId, bandId: null, channelNumber: null, folderId: null, notes: "", color: "none" });
+
+ test("uses exact site and Hz without replacing catalog or custom names with PS", async () => {
+  const { buildFmHybridRows } = await api();
+  const foreign = station("other-city", "Denmark relay", "different-city");
+  const neighbor = station("nearby", "Nearby frequency", scope.cityId, hz + 1000);
+  const catalog = [preset, foreign, neighbor, manual];
+  const { rows } = buildFmHybridRows({ site, scope, catalog, knownStations: catalog, records: [record, { ...record, freqHz: 99_100_000 }], favorites: [], showDiscoveries: true });
+  const row = (id: string) => rows.find(({ station }) => station.id === id)!;
+  assert.equal(rows.length, 4);
+  assert.equal(row(preset.id).station, preset);
+  assert.equal(row(manual.id).station, manual);
+  assert.equal(row(preset.id).reception, record);
+  assert.deepEqual(row(manual.id).reception?.identities, [idOne, idTwo]);
+  assert.equal(row(foreign.id).reception, null);
+  assert.equal(row(neighbor.id).reception, null);
+});
+
+test("deduplicates received frequencies and does not rebrand hidden presets as discoveries", async () => {
+  const { buildFmHybridRows } = await api();
+  const unknown = { ...record, freqHz: 107_900_000 };
+  const { rows } = buildFmHybridRows({ site, scope, catalog: [], knownStations: [preset, manual], records: [record, unknown, unknown, { ...record, freqHz: 99_100_000 }], favorites: [], showDiscoveries: true });
+  assert.deepEqual(rows.map(({ station, origin }) => [station.name, origin]), [["FM 107.9", "discovered"]]);
+  assert.equal(rows[0].reception, unknown);
+});
+
+test("filters received, RDS, discoveries and favorites without using live data", async () => {
+  const { buildFmHybridRows, filterFmHybridRows } = await api();
+  const unreceived = station("unreceived", "Unheard", scope.cityId, 86_000_000);
+  const unknown = { ...record, freqHz: 107_900_000, identities: [] };
+  const catalog = [preset, unreceived];
+  const otherModule = { ...favorite(105_000_000, "Not FM"), module: "pmr" } as const;
+  const model = buildFmHybridRows({ site, scope, catalog, knownStations: catalog, records: [record, unknown], favorites: [favorite(hz, "Saved name", preset.id), favorite(104_000_000, "Elsewhere"), favorite(unknown.freqHz, "Saved discovery"), otherModule], showDiscoveries: true });
+  const names = (view: Parameters<typeof filterFmHybridRows>[1]) => filterFmHybridRows(model, view).map(({ station }) => station.name);
+  assert.deepEqual(names("all"), ["Unheard", "Original program", "FM 107.9"]);
+  assert.deepEqual(names("received"), ["Original program", "FM 107.9"]);
+  assert.deepEqual(names("rds"), ["Original program"]);
+  assert.deepEqual(names("discovered"), ["FM 107.9"]);
+  assert.deepEqual(names("favorites"), ["Original program", "Elsewhere", "FM 107.9"]);
+});
+
+test("possible mismatch requires different PIs, not changing PS or duplicate identifiers", async () => {
+  const { possibleFmMismatch } = await api();
+  assert.equal(possibleFmMismatch([idOne, { ...idOne, names: ["THIRD"] }]), false);
+  assert.equal(possibleFmMismatch([idOne], "E124"), false);
+  assert.equal(possibleFmMismatch([idOne], "F135"), true);
+  assert.equal(possibleFmMismatch([idOne, idTwo]), true);
+});
+
+test("live details are scoped to the current station, site and stable tune", async () => {
+  const { currentFmDetailRds } = await api();
+  const now = new Date(firstAt).toISOString();
+  const rds: FmRds = { freqHz: hz, updatedAt: now, pi: "E124", ps: "HI", artist: null, title: null, pty: 0, ptyLabel: "None", alternativeFrequenciesHz: [], radioText: null };
+  const session: FmSessionSnapshot = { id: "live", kind: "fm", module: "fm", state: "active", startedAt: now, updatedAt: now, controls: { lna: 0, vga: 0, audioGain: 1 }, activeStation: preset, pendingStation: null, streamId: "stream", site, telemetry: null, spectrum: null, audioAvailable: false, message: "", lastError: null };
+  assert.equal(currentFmDetailRds(preset, site, session, rds), rds);
+  assert.equal(currentFmDetailRds(station("other", "Different", "other-city"), site, session, rds), null);
+  assert.equal(currentFmDetailRds(preset, { key: "local", label: "Local" }, session, rds), null);
+  assert.equal(currentFmDetailRds(preset, site, { ...session, seeking: 1 }, rds), null);
+  assert.equal(currentFmDetailRds(preset, site, { ...session, scan: { id: "scan", stage: "restore", index: 1, total: 1, freqHz: hz, originHz: hz, found: 0, cancelling: false } }, rds), null);
+  assert.equal(currentFmDetailRds(preset, site, session, { ...rds, freqHz: hz + 1 }), null);
+});
