@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FmRds } from "@/lib/fm-rds";
 import type { FmObservation, FmScan, FmScanProgress, FmSite } from "@/lib/fm-survey";
-import { estimateFmQuality, FM_SCAN_CENTERS, fmCandidates } from "@/lib/reception-quality";
+import { estimateFmQuality, FM_SCAN_CENTERS, fmCandidates, hasCenteredFmSignal } from "@/lib/reception-quality";
 import type { SpectrumFrame, StreamSessionSnapshot } from "@/lib/types";
 import { hackrfService } from "@/server/hackrf";
 
@@ -24,7 +24,7 @@ export class FmEvidence {
       .filter((level): level is number => level != null).sort((a, b) => a - b);
     const snrDb = levels.length ? Math.round(levels[Math.floor(levels.length / 2)] * 10) / 10 : null;
     if (!decoded && (!frame || levels.length < 2 || snrDb === null || snrDb < 8 ||
-      !fmCandidates(this.frames, freqHz, now).includes(Math.round(freqHz / 100000) * 100000))) return null;
+      !hasCenteredFmSignal(this.frames, freqHz, now))) return null;
     return { freqHz, at: Date.parse(decoded?.updatedAt ?? frame!.updatedAt), snrDb,
       pi: decoded?.pi ?? null, ps: decoded?.ps ?? null,
       alternativeFrequenciesHz: decoded?.alternativeFrequenciesHz ?? [] };

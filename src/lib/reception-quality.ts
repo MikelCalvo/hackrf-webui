@@ -81,7 +81,7 @@ export function fmReception(session: Pick<FmSessionSnapshot,
 // positive edge is limited by the receiver's +250 kHz offset on the RF side.
 export const FM_SCAN_CENTERS = Array.from({ length: 21 }, (_, i) => Math.min(107_500_000, 88_000_000 + i * 1_000_000));
 
-function peaks(frames: SpectrumFrame[], hz: number, now: number, raster: number) {
+function peaks(frames: SpectrumFrame[], hz: number, now: number, raster: number | "tuned") {
   const votes = new Map<number, number>();
   const times = new Set<string>();
   for (const frame of frames) {
@@ -97,6 +97,12 @@ function peaks(frames: SpectrumFrame[], hz: number, now: number, raster: number)
       const band = view.bins.filter((v) => Math.abs(v.offset - offset) <= 90_000 && v.db > noise + 8);
       if (band.length < 3) continue;
       const center = band.reduce((sum, v) => sum + v.offset * (v.db - noise), 0) / band.reduce((sum,v) => sum + v.db - noise, 0);
+      // A sweep nominates a channel; listening verifies the actual dial
+      // frequency. Never round both sides of that comparison onto the grid.
+      if (raster === "tuned") {
+        if (Math.abs(center) < 25_000) seen.add(hz);
+        continue;
+      }
       const target = Math.round((hz + center) / raster) * raster;
       if (target >= 64_000_000 && target <= 108_000_000) seen.add(target);
     }
@@ -109,6 +115,10 @@ function peaks(frames: SpectrumFrame[], hz: number, now: number, raster: number)
 export function findFmSignal(frames: SpectrumFrame[], hz: number, direction: 1 | -1, now: number, origin = hz): number | null {
   const options = peaks(frames, hz, now, 50_000).filter((f) => (f - origin) * direction >= 150_000);
   return (direction === 1 ? options[0] : options.at(-1)) ?? null;
+}
+
+export function hasCenteredFmSignal(frames: SpectrumFrame[], hz: number, now: number): boolean {
+  return hz >= 64_000_000 && hz <= 108_000_000 && peaks(frames, hz, now, "tuned").includes(hz);
 }
 
 // A sweep hit is only a candidate. Revisit it on center before saving it.

@@ -1288,6 +1288,12 @@ export function Dashboard({
     const station = visible.find((s) => Math.round(s.freqMhz * 1e6) === hz)
       ?? hybrid.rows.find((row) => row.origin === "discovered" && Math.round(row.station.freqMhz * 1e6) === hz)?.station;
     if (station) return startListening(station);
+    return tuneFrequency(hz);
+  }
+
+  // A survey observed a frequency, not the identity of a matching entry
+  // in the currently browsed city. Keep that distinction in Recents too.
+  async function tuneFrequency(hz: number) {
     const frequency = dialText(hz);
     const manual = buildCustomStation({ ...DEFAULT_DRAFT, freqMhz: frequency, name: `FM ${frequency}` });
     manual.id = `dial:${hz}`;
@@ -1890,7 +1896,7 @@ export function Dashboard({
 
           <RadioWorkspaceMain>
             <FmScanPanel site={site} history={history} historyError={historyError} session={fmSession} catalog={surveyCatalog}
-              onScan={async (scan) => { setStreamError(""); await updateSession({ scan }); }} onTune={tuneDial} />
+              onScan={async (scan) => { setStreamError(""); await updateSession({ scan }); }} onTune={tuneFrequency} />
             <FmDial session={fmSession} selected={selected} catalog={visible} favorites={favorites}
               changingStation={startingStationId !== null} onTune={tuneDial} onSeek={seekFm} error={streamError} />
 

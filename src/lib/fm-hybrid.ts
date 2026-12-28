@@ -74,12 +74,12 @@ export function buildFmHybridRows({ site, scope, catalog, knownStations, records
   const byHz = new Map(records.map((record) => [record.freqHz, record]));
   const knownHz = new Set<number>();
   for (const station of knownStations) {
-    if (originOf(station) !== "manual" && (belongsToSite(station, site, scope) || originOf(station) === "preset")) {
+    if (originOf(station) !== "manual" && belongsToSite(station, site, scope)) {
       knownHz.add(fmStationHz(station));
     }
   }
   for (const station of catalog) {
-    if (belongsToSite(station, site, scope) || originOf(station) !== "catalog") knownHz.add(fmStationHz(station));
+    if (belongsToSite(station, site, scope)) knownHz.add(fmStationHz(station));
   }
 
   function project(station: FmStation): FmHybridRow {
