@@ -1,6 +1,6 @@
 import { parseFrequencyMhz } from "@/lib/frequency-input";
 import type { CreateFmSessionRequest, RadioSessionFmStation, UpdateFmSessionRequest } from "@/lib/radio-session";
-import { radioSupervisor } from "@/server/radio/supervisor";
+import { radioSupervisor, ReceiverConflict } from "@/server/radio/supervisor";
 import { authorizeApiRequest } from "@/server/api/auth";
 
 export const runtime = "nodejs";
@@ -187,6 +187,6 @@ export async function GET(request: Request): Promise<Response> {
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Could not start the local stream.";
-    return badRequest(message, 503);
+    return badRequest(message, error instanceof ReceiverConflict ? 409 : 503);
   }
 }

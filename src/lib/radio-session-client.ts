@@ -31,10 +31,12 @@ export async function listRadioSessions(): Promise<RadioSessionSnapshot[]> {
 
 export async function createRadioSession(
   payload: CreateRadioSessionRequest,
+  expectedId: string,
 ): Promise<RadioSessionSnapshot> {
   const response = await apiFetch("/api/radio/sessions", {
     method: "POST",
     headers: {
+      "X-Receiver-Session": expectedId,
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),

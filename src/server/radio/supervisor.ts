@@ -24,6 +24,8 @@ type ManagedSession = {
   createAudioStream: () => ReadableStream<Uint8Array>;
 };
 
+export class ReceiverConflict extends Error {}
+
 class RadioSupervisor {
   private readonly sessions = new Map<string, ManagedSession>();
 
@@ -43,8 +45,17 @@ class RadioSupervisor {
 
   private failedStopCount = 0;
 
-  createSession(request: CreateRadioSessionRequest): Promise<RadioSessionSnapshot> {
-    return this.serial.run(() => this.createSessionInternal(request));
+  createSession(request: CreateRadioSessionRequest, expectedId?: string): Promise<RadioSessionSnapshot> {
+    return this.serial.run(() => {
+      // Check inside the same queue as teardown: a stale dialog must never stop a new owner.
+      const current = this.listSessions()[0];
+      if (expectedId !== undefined
+        ? (current?.id ?? "idle") !== expectedId
+        : current && current.module !== request.module) {
+        throw new ReceiverConflict("Receiver changed. Check the active session and try again.");
+      }
+      return this.createSessionInternal(request);
+    });
   }
 
   private async createSessionInternal(request: CreateRadioSessionRequest): Promise<RadioSessionSnapshot> {

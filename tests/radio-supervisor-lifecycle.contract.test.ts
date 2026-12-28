@@ -11,7 +11,7 @@ test("radio supervisor serializes lifecycle transitions and releases its lease a
   ]);
 
   assert.match(supervisor, /AsyncSerial/);
-  assert.match(supervisor, /this\.serial\.run\(\(\) => this\.createSessionInternal\(request\)\)/);
+  assert.match(supervisor, /this\.serial\.run\(\(\) => \{[^}]*?expectedId[\s\S]*?return this\.createSessionInternal\(request\)/);
   assert.match(supervisor, /this\.serial\.run\(\(\) => this\.stopSessionInternal\(sessionId\)\)/);
   assert.match(supervisor, /await session\.stop\(\);[\s\S]*?this\.scheduler\.release\(sessionId\);/);
   for (const source of [fmSession, narrowbandSession, morseSession]) {

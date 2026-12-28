@@ -1,5 +1,7 @@
 "use client";
 
+import { RadioIcon } from "@/components/radio-icon";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useRadioSession } from "@/components/use-radio-session";
@@ -288,7 +290,7 @@ export function MorseModule({ location }: { location: ResolvedAppLocation | null
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 px-4 py-3">
           <div><p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--muted)]">Catalog monitor</p><p className="mt-1 text-xs text-[var(--muted-strong)]">{session?.message || "Idle — opening this page never starts or reclaims HackRF."}</p></div>
           <div className="flex gap-2">
-            {running ? <button aria-label="Stop MORSE session" className={CLS_BTN_GHOST} disabled={pendingAction !== null} onClick={() => void stop()} type="button">■ STOP</button> : <><button aria-label="Start scanning MORSE catalog" className={CLS_BTN_PRIMARY} disabled={pendingAction !== null} onClick={() => void start("scan")} type="button">START SCANNING</button><button aria-label="Listen to selected MORSE entry" className={CLS_BTN_GHOST} disabled={pendingAction !== null} onClick={() => void start("manual")} type="button">LISTEN/START MANUAL</button></>}
+            {running ? <button aria-label="Stop MORSE session" className={CLS_BTN_GHOST} disabled={pendingAction !== null} onClick={() => void stop()} type="button"><RadioIcon name="stop" /> Stop</button> : <><button aria-label="Start scanning MORSE catalog" className={CLS_BTN_PRIMARY} disabled={pendingAction !== null} onClick={() => void start("scan")} type="button">START SCANNING</button><button aria-label="Listen to selected MORSE entry" className={CLS_BTN_GHOST} disabled={pendingAction !== null} onClick={() => void start("manual")} type="button">LISTEN/START MANUAL</button></>}
           </div>
         </div>
         {(localError || radio.error || session?.lastError || catalogError) ? <p aria-live="polite" className="border-b border-rose-300/20 bg-rose-300/10 px-4 py-2 text-xs text-rose-100">{localError || session?.lastError || radio.error || catalogError}</p> : null}

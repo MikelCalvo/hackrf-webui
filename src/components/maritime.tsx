@@ -1,5 +1,7 @@
 "use client";
 
+import { RadioIcon } from "@/components/radio-icon";
+
 import { parseFrequencyMhz } from "@/lib/frequency-input";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -36,7 +38,6 @@ import type {
 import { radioSessionChannelDeckSignature } from "@/lib/radio-session";
 import {
   deriveNarrowbandScannerState,
-  formatRadioSessionAudioUrl,
   toRadioSessionChannels,
   uniqueChannelsByFrequency,
   uniqueChannelsByLabelFrequency,
@@ -296,9 +297,8 @@ export function MaritimeModule({
   controls: AudioControls;
   onControlsChange: (controls: AudioControls) => void;
 }) {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const audioSessionIdRef = useRef<string | null>(null);
   const lastSessionIdRef = useRef<string | null>(null);
+  const previousDeck = useRef<string | null>(null);
 
   const [savedPresets, setSavedPresets] = useState<SavedMaritimePreset[]>(
     () => loadJson<SavedMaritimePreset[]>(MARITIME_STORAGE_KEY, []),
@@ -502,42 +502,6 @@ export function MaritimeModule({
     }
   }, [selectedChannel, selectedChannelId]);
 
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) {
-      return;
-    }
-
-    const handleEnded = () => {
-      audioSessionIdRef.current = null;
-    };
-
-    const handleError = () => {
-      audioSessionIdRef.current = null;
-      setStreamError("Could not open MARITIME session audio.");
-    };
-
-    audio.addEventListener("ended", handleEnded);
-    audio.addEventListener("error", handleError);
-    return () => {
-      audio.removeEventListener("ended", handleEnded);
-      audio.removeEventListener("error", handleError);
-    };
-  }, []);
-
-  function stopAudioElement(): void {
-    const audio = audioRef.current;
-    if (!audio) {
-      audioSessionIdRef.current = null;
-      return;
-    }
-
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
-    audioSessionIdRef.current = null;
-  }
-
   async function handleClearActivity(): Promise<void> {
     setClearingActivity(true);
     try {
@@ -550,24 +514,6 @@ export function MaritimeModule({
   }
 
   useEffect(() => {
-    if (session?.bandId && session.bandId !== config.selectedBandId) {
-      setConfig((current) => ({ ...current, selectedBandId: session.bandId }));
-    }
-  }, [config.selectedBandId, session?.bandId]);
-
-  useEffect(() => {
-    if (!session) {
-      lastSessionIdRef.current = null;
-      return;
-    }
-
-    if (lastSessionIdRef.current !== session.id) {
-      lastSessionIdRef.current = session.id;
-      setSelectedChannelId(session.activeChannel?.id ?? session.pendingChannel?.id ?? null);
-    }
-  }, [session]);
-
-  useEffect(() => {
     if (!sessionError) {
       return;
     }
@@ -576,6 +522,19 @@ export function MaritimeModule({
 
   useEffect(() => {
     if (!session) {
+      lastSessionIdRef.current = null;
+      return;
+    }
+    // Rejoining is read-only. Adopt the live controls before propagating local edits.
+    if (lastSessionIdRef.current !== session.id) {
+      lastSessionIdRef.current = session.id;
+      setSelectedChannelId(session.activeChannel?.id ?? session.pendingChannel?.id ?? null);
+      onControlsChange(session.controls);
+      previousDeck.current = null;
+      setConfig((current) => ({
+        ...current, selectedBandId: session.bandId, scanMode: session.scanMode,
+        dwellTime: session.dwellTime, holdTime: session.holdTime, squelch: session.squelch,
+      }));
       return;
     }
 
@@ -606,14 +565,12 @@ export function MaritimeModule({
       patch.scanMode = config.scanMode;
       hasChanges = true;
     }
-    if (session.mode === "scan" && session.bandId !== config.selectedBandId) {
-      patch.bandId = config.selectedBandId;
-      hasChanges = true;
-    }
-    if (session.mode === "scan" && session.channelDeckSignature !== scanDeckSignature) {
+    if (session.mode === "scan" && previousDeck.current !== null
+      && previousDeck.current !== scanDeckSignature && scanChannels.length > 0) {
       patch.channels = toRadioSessionChannels(scanChannels);
       hasChanges = true;
     }
+    previousDeck.current = scanDeckSignature;
 
     if (!hasChanges) {
       return;
@@ -622,37 +579,7 @@ export function MaritimeModule({
     void updateSession(patch).catch((error) => {
       setStreamError(error instanceof Error ? error.message : "Could not update MARITIME session.");
     });
-  }, [config.dwellTime, config.holdTime, config.scanMode, config.selectedBandId, config.squelch, controls, scanChannels, scanDeckSignature, session, updateSession]);
-
-  const shouldPlaySessionAudio = !!session
-    && session.audioAvailable
-    && (session.mode === "manual" || session.state === "locked" || session.state === "active");
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) {
-      return;
-    }
-
-    if (!shouldPlaySessionAudio || !session) {
-      stopAudioElement();
-      return;
-    }
-
-    if (audioSessionIdRef.current !== session.id) {
-      audio.pause();
-      audio.src = formatRadioSessionAudioUrl(session.id);
-      audio.load();
-      audioSessionIdRef.current = session.id;
-    }
-
-    void audio.play().catch((error) => {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return;
-      }
-      setStreamError(error instanceof Error ? error.message : "Could not start MARITIME session audio.");
-    });
-  }, [session, shouldPlaySessionAudio]);
+  }, [config.dwellTime, config.holdTime, config.scanMode, config.selectedBandId, config.squelch, controls, scanChannels, scanDeckSignature, session, updateSession, onControlsChange]);
 
   useEffect(() => {
     if (pendingAction && session && session.state !== "starting" && session.state !== "tuning") {
@@ -719,7 +646,6 @@ export function MaritimeModule({
     setStreamError("");
     try {
       await stopSession();
-      stopAudioElement();
     } catch (error) {
       setStreamError(error instanceof Error ? error.message : "Could not stop MARITIME session.");
     } finally {
@@ -845,8 +771,6 @@ export function MaritimeModule({
 
   return (
     <div className="flex flex-1 overflow-hidden">
-      <audio preload="none" ref={audioRef} />
-
       <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-white/8 bg-black/10">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div className="flex items-center gap-2.5">
@@ -879,8 +803,6 @@ export function MaritimeModule({
                 onClick={() => {
                   if (session) {
                     void stopManagedSession();
-                  } else {
-                    stopAudioElement();
                   }
                   setSelectedChannelId(null);
                   setConfig((current) => ({ ...current, selectedBandId: band.id }));
@@ -927,7 +849,7 @@ export function MaritimeModule({
             />
             <div className="flex gap-2">
               <button className={cx("flex-1", CLS_BTN_PRIMARY)} onClick={tuneManual} type="button">
-                ▶ Tune
+                <RadioIcon name="play" /> Tune
               </button>
               <button className={CLS_BTN_GHOST} onClick={saveManualPreset} type="button">
                 Save
@@ -1020,11 +942,12 @@ export function MaritimeModule({
                   ) : null}
 
                   <button
+                    aria-label={`${isPlaying && session?.mode === "manual" ? "Stop" : "Listen to"} ${channel.label}`}
                     className={cx(
                       "shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition",
                       isPlaying || isStartingChannel
                         ? "border-rose-400/25 bg-rose-400/[0.08] text-rose-300"
-                        : "border-white/10 bg-white/[0.03] text-[var(--muted)] opacity-0 group-hover:opacity-100",
+                        : "border-white/10 bg-white/[0.03] text-[var(--muted)] radio-row-action",
                     )}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1036,7 +959,7 @@ export function MaritimeModule({
                     }}
                     type="button"
                   >
-                    {isStartingChannel ? <Spinner /> : isPlaying && session?.mode === "manual" ? "■" : "▶"}
+                    {isStartingChannel ? <Spinner /> : isPlaying && session?.mode === "manual" ? <RadioIcon name="stop" /> : <RadioIcon name="play" />}
                   </button>
 
                   {channel.removable ? (
@@ -1230,7 +1153,7 @@ export function MaritimeModule({
                       ? <><Spinner />Starting…</>
                       : session?.mode === "manual" && playingChannelId === selectedChannel.id
                         ? "Stop"
-                        : "▶ Listen"}
+                        : <><RadioIcon name="play" /> Listen</>}
                 </button>
 
                 {channels.find((channel) => channel.id === selectedChannel.id)?.removable ? (
@@ -1458,7 +1381,7 @@ export function MaritimeModule({
                 onClick={() => void startScan()}
                 type="button"
               >
-                ▶ Start Scanning
+                <RadioIcon name="play" /> Start Scanning
               </button>
             ) : (
               <button

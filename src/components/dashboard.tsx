@@ -1,5 +1,7 @@
 "use client";
 
+import { RadioIcon } from "@/components/radio-icon";
+
 import { parseFrequencyMhz } from "@/lib/frequency-input";
 
 import Link from "next/link";
@@ -22,7 +24,8 @@ import {
   hydrateCountryShard,
   sortStations,
 } from "@/lib/catalog";
-import { apiFetch, appendApiToken } from "@/lib/api-client";
+import { useRadioSession } from "@/components/use-radio-session";
+import { apiFetch } from "@/lib/api-client";
 import { deriveRuntimeSummary, type RuntimeDiagnostics, type RuntimeSummary } from "@/lib/runtime-diagnostics";
 import { LocationModal } from "@/components/location-modal";
 import { SpectrumDock } from "@/components/spectrum-dock";
@@ -166,32 +169,6 @@ function formatGeoPoint(
   }
 
   return `${point.latitude.toFixed(digits)}, ${point.longitude.toFixed(digits)}`;
-}
-
-function buildStreamUrl(
-  station: FmStation,
-  controls: { lna: number; vga: number; audioGain: number },
-): string {
-  const params = new URLSearchParams({
-    stationId: station.id,
-    label: station.name,
-    freqMHz: String(station.freqMhz),
-    lna: String(controls.lna),
-    vga: String(controls.vga),
-    audioGain: String(controls.audioGain),
-    t: String(Date.now()),
-  });
-
-  return appendApiToken(`/api/stream?${params.toString()}`);
-}
-
-function buildRetuneUrl(station: FmStation): string {
-  const params = new URLSearchParams({
-    stationId: station.id,
-    label: station.name,
-    freqMHz: String(station.freqMhz),
-  });
-  return appendApiToken(`/api/stream?${params.toString()}`);
 }
 
 function normalizeStationLabel(value: string): string {
@@ -532,113 +509,6 @@ async function fetchRuntimeDiagnostics(signal?: AbortSignal): Promise<RuntimeDia
   return (await response.json()) as RuntimeDiagnostics;
 }
 
-function SpeakerIcon({ volume }: { volume: number }) {
-  if (volume === 0) {
-    return (
-      <svg
-        fill="none"
-        height="14"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="2"
-        viewBox="0 0 24 24"
-        width="14"
-      >
-        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-        <line x1="23" x2="17" y1="9" y2="15" />
-        <line x1="17" x2="23" y1="9" y2="15" />
-      </svg>
-    );
-  }
-
-  if (volume < 0.5) {
-    return (
-      <svg
-        fill="none"
-        height="14"
-        stroke="currentColor"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="2"
-        viewBox="0 0 24 24"
-        width="14"
-      >
-        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="2"
-      viewBox="0 0 24 24"
-      width="14"
-    >
-      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-      <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />
-    </svg>
-  );
-}
-
-function VolumeControl({
-  volume,
-  onChange,
-}: {
-  volume: number;
-  onChange: (value: number) => void;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div
-      className="flex items-center gap-2"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
-      <button
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/8 text-[var(--muted)] transition hover:border-white/16 hover:text-[var(--foreground)]"
-        onClick={() => onChange(volume === 0 ? 1 : 0)}
-        title={volume === 0 ? "Unmute" : "Mute"}
-        type="button"
-      >
-        <SpeakerIcon volume={volume} />
-      </button>
-
-      <div
-        style={{
-          width: open ? "5rem" : 0,
-          height: "20px",
-          overflow: "hidden",
-          flexShrink: 0,
-          display: "flex",
-          alignItems: "center",
-          opacity: open ? 1 : 0,
-          transition: "width 0.2s ease-out, opacity 0.15s ease-out",
-          pointerEvents: open ? "auto" : "none",
-        }}
-      >
-        <input
-          className="rf-slider"
-          max={1}
-          min={0}
-          step={0.02}
-          style={{ width: "5rem", flexShrink: 0 }}
-          type="range"
-          value={volume}
-          onChange={(event) => onChange(Number.parseFloat(event.target.value))}
-        />
-      </div>
-    </div>
-  );
-}
-
 function ModuleIcon({ id }: { id: string }) {
   if (id === "sigint") {
     return (
@@ -739,7 +609,7 @@ export function Dashboard({
   activeModule: AppViewId;
   manifest: CatalogManifest;
 }) {
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const { session: fmSession, createSession, stopSession } = useRadioSession("fm");
   const listRef = useRef<HTMLDivElement>(null);
   const cacheRef = useRef<Record<string, LoadedCountryCatalog>>({});
   const pendingLoadsRef = useRef<Map<string, Promise<LoadedCountryCatalog | null>>>(
@@ -799,7 +669,6 @@ export function Dashboard({
   const [draft, setDraft] = useState<CustomStationDraft>(DEFAULT_DRAFT);
   const [showAdd, setShowAdd] = useState(false);
   const [controls, setControls] = useState({ lna: 24, vga: 20, audioGain: 1.0 });
-  const [volume, setVolume] = useState(1);
   const [startingStationId, setStartingStationId] = useState<string | null>(null);
   const [loadingCountryId, setLoadingCountryId] = useState<string | null>(null);
   const [listHeight, setListHeight] = useState(0);
@@ -955,12 +824,6 @@ export function Dashboard({
     if (isFmModule) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(customStations));
   }, [customStations, isFmModule]);
 
-  useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.volume = volume;
-    }
-  }, [volume]);
-
   const refreshHardware = useCallback(async (): Promise<void> => {
     if (hardwareRequestInFlightRef.current) {
       await hardwareRequestInFlightRef.current;
@@ -1016,20 +879,10 @@ export function Dashboard({
   }, []);
 
   function stopListening(): void {
-    const audio = audioRef.current;
-    if (!audio) {
-      return;
-    }
-
     fmRequestSeqRef.current += 1;
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
     setStartingStationId(null);
-    void apiFetch(appendApiToken("/api/stream"), {
-      method: "DELETE",
-      keepalive: true,
-      cache: "no-store",
+    void stopSession().catch((error) => {
+      setStreamError(error instanceof Error ? error.message : "Could not stop FM.");
     }).finally(() => void refreshHardware());
   }
 
@@ -1119,7 +972,6 @@ export function Dashboard({
   useEffect(() => {
     let dead = false;
     let timer: number | null = null;
-    const audio = audioRef.current;
 
     const nextPollDelayMs = (): number => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
@@ -1152,11 +1004,6 @@ export function Dashboard({
       dead = true;
       if (timer !== null) {
         window.clearTimeout(timer);
-      }
-      if (audio) {
-        audio.pause();
-        audio.removeAttribute("src");
-        audio.load();
       }
     };
   }, [refreshHardware]);
@@ -1275,23 +1122,23 @@ export function Dashboard({
 
   const actualPlayingId = useMemo(
     () =>
-      !isFmModule
+      !isFmModule || !fmSession
         ? null
         :
       resolvePlayingStationId(visible, hardware?.activeStream ?? null)
       ?? resolvePlayingStationId(allStations, hardware?.activeStream ?? null)
       ?? resolvePlayingStationId(knownStations, hardware?.activeStream ?? null),
-    [allStations, hardware?.activeStream, isFmModule, knownStations, visible],
+    [allStations, fmSession, hardware?.activeStream, isFmModule, knownStations, visible],
   );
   const pendingPlayingId = useMemo(
     () =>
-      !isFmModule
+      !isFmModule || !fmSession
         ? null
         :
       resolvePendingStationId(visible, hardware?.activeStream ?? null)
       ?? resolvePendingStationId(allStations, hardware?.activeStream ?? null)
       ?? resolvePendingStationId(knownStations, hardware?.activeStream ?? null),
-    [allStations, hardware?.activeStream, isFmModule, knownStations, visible],
+    [allStations, fmSession, hardware?.activeStream, isFmModule, knownStations, visible],
   );
 
   const selected = !isFmModule
@@ -1436,6 +1283,10 @@ export function Dashboard({
   }
 
   function handleLocationSkip(): void {
+    if (appLocation.configured) {
+      setLocationModalOpen(false);
+      return;
+    }
     const skippedLocation = {
       ...createEmptyStoredAppLocation(),
       updatedAt: new Date().toISOString(),
@@ -1446,75 +1297,21 @@ export function Dashboard({
   }
 
   async function startListening(station: FmStation | null): Promise<void> {
-    if (!station || !audioRef.current) {
-      return;
-    }
-
+    if (!station) return;
     const requestId = ++fmRequestSeqRef.current;
     setStreamError("");
     setSelectedId(station.id);
     setStartingStationId(station.id);
-
-    const audio = audioRef.current;
-    const activeStream = hardware?.activeStream;
-    const canRetuneInPlace = Boolean(
-      activeStream
-      && activeStream.demodMode === "wfm"
-      && activeStream.phase === "running"
-      && activeStream.pendingFreqHz === null
-      && activeStream.lna === controls.lna
-      && activeStream.vga === controls.vga
-      && Math.abs(activeStream.audioGain - controls.audioGain) < 0.001,
-    );
-
-    if (canRetuneInPlace) {
-      try {
-        const response = await apiFetch(buildRetuneUrl(station), { method: "PATCH" });
-        if (response.ok) {
-          if (fmRequestSeqRef.current !== requestId) {
-            return;
-          }
-          setSelectedId(station.id);
-          void refreshHardware();
-          return;
-        }
-      } catch {
-        // Fall back to a full restart if in-place retune fails.
-      }
-    }
-
-    audio.pause();
-    audio.src = buildStreamUrl(station, controls);
-
     try {
-      await audio.play();
-      if (fmRequestSeqRef.current !== requestId) {
-        audio.pause();
-        audio.removeAttribute("src");
-        audio.load();
-        return;
-      }
+      const { id, name, freqMhz } = station;
+      await createSession({ kind: "fm", module: "fm", station: { id, name, freqMhz }, controls });
       void refreshHardware();
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return;
-      }
-
-      if (fmRequestSeqRef.current !== requestId) {
-        return;
-      }
-
-      audio.removeAttribute("src");
-      audio.load();
-      setStreamError(
-        error instanceof Error
-          ? error.message
-          : "Browser could not start audio playback.",
-      );
-    } finally {
       if (fmRequestSeqRef.current === requestId) {
-        setStartingStationId(null);
+        setStreamError(error instanceof Error ? error.message : "Could not start FM.");
       }
+    } finally {
+      if (fmRequestSeqRef.current === requestId) setStartingStationId(null);
     }
   }
 
@@ -1699,7 +1496,7 @@ export function Dashboard({
     fmPhase === "retuning";
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden">
+    <div className="radio-shell flex flex-col overflow-hidden">
       {locationModalOpen ? (
         <LocationModal
           gpsd={gpsd}
@@ -1807,49 +1604,13 @@ export function Dashboard({
           </span>
         </button>
 
-        {hardware?.activeStream ? (
-          <button
-            className={cx(
-              "flex items-center gap-2 rounded-full border border-[var(--accent)]/20 bg-[var(--accent)]/6 px-3 py-1",
-              isFmModule && actualPlayingId
-                ? "transition hover:border-[var(--accent)]/40 hover:bg-[var(--accent)]/10"
-                : "cursor-default",
-            )}
-            onClick={isFmModule && actualPlayingId ? focusPlayingStation : undefined}
-            title={isFmModule && actualPlayingId ? "Show in station list" : undefined}
-            type="button"
-          >
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
-            <span className="font-mono text-sm font-bold tabular-nums text-[var(--foreground)]">
-              {(hardware.activeStream.freqHz / 1_000_000).toFixed(1)}&nbsp;MHz
-            </span>
-            <span className="text-xs text-[var(--muted)]">
-              {hardware.activeStream.label}
-            </span>
-            {fmRetuning ? (
-              <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-amber-200">
-                retuning
-              </span>
-            ) : null}
-          </button>
-        ) : null}
-
-        {isFmModule && actualPlayingId ? (
-          <>
-            <VolumeControl volume={volume} onChange={setVolume} />
-            <button className={CLS_BTN_GHOST} onClick={stopListening} type="button">
-              ■&nbsp;Stop
-            </button>
-          </>
-        ) : null}
-
         <button
           className="ml-1 shrink-0 rounded-full border border-white/8 px-3 py-1.5 font-mono text-[11px] text-[var(--muted)] transition hover:border-white/16 hover:text-[var(--foreground)]"
           onClick={() => void refreshHardware()}
           title="Refresh hardware status"
           type="button"
         >
-          ↺
+          <RadioIcon name="refresh" />
         </button>
       </header>
 
@@ -2177,8 +1938,8 @@ export function Dashboard({
                     <button className={cx("flex-1", CLS_BTN_PRIMARY)} type="submit">
                       Save
                     </button>
-                    <button className={CLS_BTN_GHOST} onClick={() => void tuneDraft()} type="button">
-                      ▶
+                    <button aria-label="Tune FM frequency" className={CLS_BTN_GHOST} onClick={() => void tuneDraft()} type="button">
+                      <RadioIcon name="play" />
                     </button>
                   </div>
                 </form>
@@ -2322,13 +2083,14 @@ export function Dashboard({
                       ) : null}
 
                       <button
+                        aria-label={`${isPlaying ? "Stop" : "Listen to"} ${station.name}`}
                         className={cx(
                           "shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition",
                           isPlaying
                             ? "border-[var(--accent)]/35 bg-[var(--accent)]/10 text-[var(--accent)]"
                             : isPending
                               ? "border-amber-300/30 bg-amber-300/10 text-amber-200"
-                            : "border-white/10 bg-white/[0.03] text-[var(--muted)] opacity-0 group-hover:opacity-100",
+                            : "border-white/10 bg-white/[0.03] text-[var(--muted)] radio-row-action",
                         )}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -2346,7 +2108,7 @@ export function Dashboard({
                         disabled={isPending}
                         type="button"
                       >
-                        {isPending ? <Spinner /> : isPlaying ? "■" : "▶"}
+                        {isPending ? <Spinner /> : isPlaying ? <RadioIcon name="stop" /> : <RadioIcon name="play" />}
                       </button>
 
                       {!station.curated ? (
@@ -2513,7 +2275,7 @@ export function Dashboard({
                 <div className="space-y-3 p-5">
                   {actualPlayingId && actualPlayingId !== selected.id ? (
                     <div className="rounded border border-amber-300/20 bg-amber-300/8 px-3 py-2 text-xs text-amber-100">
-                      Another FM station is currently on air. Use the header pill to jump to it.
+                      Another station is playing. <button type="button" className="underline" onClick={focusPlayingStation}>Show station</button>
                     </div>
                   ) : null}
 
@@ -2549,26 +2311,9 @@ export function Dashboard({
                     ) : actualPlayingId === selected.id ? (
                       "Stop"
                     ) : (
-                      "▶ Listen"
+                      <><RadioIcon name="play" /> Listen</>
                     )}
                   </button>
-
-                  <audio
-                    className="w-full rounded-lg opacity-90"
-                    controls
-                    onEnded={() => {
-                      setStartingStationId(null);
-                    }}
-                    onError={() => {
-                      setStartingStationId(null);
-                      setStreamError(
-                        "Could not open stream. Check HackRF status, ffmpeg, and the native binary.",
-                      );
-                      void refreshHardware();
-                    }}
-                    preload="none"
-                    ref={audioRef}
-                  />
 
                   {streamError ? (
                     <p className="rounded border border-rose-400/20 bg-rose-400/8 p-3 text-xs leading-5 text-rose-200">

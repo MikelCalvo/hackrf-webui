@@ -244,6 +244,7 @@ export class NarrowbandSession {
         dwellDeadlineAt: this.dwellDeadlineAtMs ? new Date(this.dwellDeadlineAtMs).toISOString() : null,
       },
       audioAvailable: this.streamId !== null,
+      recording: hackrfService.isRecording(this.streamId),
       message,
       lastError: this.lastError,
     };

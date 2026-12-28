@@ -2,6 +2,12 @@
 
 This page keeps the operational details out of the public README while preserving the commands and behavior needed by users who want to understand or customize the runtime.
 
+## Live receiver
+
+One HackRF serves one live session. Leaving its module does not stop reception. Use the RX strip to return, adjust browser volume, mute or stop the displayed session. A new browser tab can join audio with Play; simply opening a view does not take over the device. REC reflects open native capture files, not just a squelch hit. A separate capture player is unaffected by the receiver volume.
+
+For API clients, `GET /api/radio/sessions` returns the current owner. Send `X-Receiver-Session: idle` on `POST /api/radio/sessions` for an idle-only start. To change modules, obtain confirmation and send the exact current session ID instead. A mismatched expectation or a cross-module request without confirmation returns `409` without stopping the current owner. Legacy FM stream URLs also refuse to take over another module. Use `PATCH` or `DELETE` on `/api/radio/sessions/{id}` to target a specific session.
+
 ## Start script
 
 The recommended production-style start is:

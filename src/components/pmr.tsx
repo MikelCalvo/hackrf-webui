@@ -1,5 +1,7 @@
 "use client";
 
+import { RadioIcon } from "@/components/radio-icon";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ActivityCaptureActions, ConfirmDialog } from "@/components/module-ui";
@@ -27,7 +29,7 @@ import type {
 import type { AudioControls } from "@/lib/radio";
 import { normalizeScannerPostHitHoldSeconds, SCANNER_HOLD_GRACE_MS, SCANNER_POST_HIT_HOLD_DEFAULT_SECONDS, SCANNER_POST_HIT_HOLD_MAX_SECONDS, SCANNER_STARTUP_MS } from "@/lib/signal-activity";
 import { buildChannelSpectrumRange } from "@/lib/spectrum";
-import { deriveNarrowbandScannerState, formatRadioSessionAudioUrl, toRadioSessionChannels } from "@/lib/narrowband";
+import { deriveNarrowbandScannerState, toRadioSessionChannels } from "@/lib/narrowband";
 import type { ResolvedAppLocation } from "@/lib/types";
 
 type ScanMode = NarrowbandScanMode;
@@ -92,8 +94,6 @@ export function PmrModule(props: {
   onControlsChange: (c: AudioControls) => void;
 }) {
   const { location, controls, onControlsChange } = props;
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const audioSessionIdRef = useRef<string | null>(null);
   const lastSessionIdRef = useRef<string | null>(null);
 
   const [selectedBandId, setSelectedBandId] = useState(() => loadConfig()?.selectedBandId ?? "pmr446");
@@ -176,60 +176,6 @@ export function PmrModule(props: {
   }, []);
 
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) {
-      return;
-    }
-
-    const handleEnded = () => {
-      audioSessionIdRef.current = null;
-    };
-
-    const handleError = () => {
-      audioSessionIdRef.current = null;
-      setStreamError("Could not open PMR session audio.");
-    };
-
-    audio.addEventListener("ended", handleEnded);
-    audio.addEventListener("error", handleError);
-    return () => {
-      audio.removeEventListener("ended", handleEnded);
-      audio.removeEventListener("error", handleError);
-    };
-  }, []);
-
-  function stopAudioElement(): void {
-    const audio = audioRef.current;
-    if (!audio) {
-      audioSessionIdRef.current = null;
-      return;
-    }
-
-    audio.pause();
-    audio.removeAttribute("src");
-    audio.load();
-    audioSessionIdRef.current = null;
-  }
-
-  useEffect(() => {
-    if (session?.bandId && session.bandId !== selectedBandId) {
-      setSelectedBandId(session.bandId);
-    }
-  }, [selectedBandId, session?.bandId]);
-
-  useEffect(() => {
-    if (!session) {
-      lastSessionIdRef.current = null;
-      return;
-    }
-
-    if (lastSessionIdRef.current !== session.id) {
-      lastSessionIdRef.current = session.id;
-      setSelectedChannelId(session.activeChannel?.id ?? session.pendingChannel?.id ?? null);
-    }
-  }, [session]);
-
-  useEffect(() => {
     if (!sessionError) {
       return;
     }
@@ -238,6 +184,19 @@ export function PmrModule(props: {
 
   useEffect(() => {
     if (!session) {
+      lastSessionIdRef.current = null;
+      return;
+    }
+    // Rejoining is read-only. Adopt the live controls before propagating local edits.
+    if (lastSessionIdRef.current !== session.id) {
+      lastSessionIdRef.current = session.id;
+      setSelectedChannelId(session.activeChannel?.id ?? session.pendingChannel?.id ?? null);
+      onControlsChange(session.controls);
+      setSelectedBandId(session.bandId);
+      setScanMode(session.scanMode);
+      setDwellTime(session.dwellTime);
+      setHoldTime(session.holdTime);
+      setSquelch(session.squelch);
       return;
     }
 
@@ -276,37 +235,7 @@ export function PmrModule(props: {
     void updateSession(patch).catch((error) => {
       setStreamError(error instanceof Error ? error.message : "Could not update PMR session.");
     });
-  }, [controls, dwellTime, holdTime, scanMode, session, squelch, updateSession]);
-
-  const shouldPlaySessionAudio = !!session
-    && session.audioAvailable
-    && (session.mode === "manual" || session.state === "locked" || session.state === "active");
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) {
-      return;
-    }
-
-    if (!shouldPlaySessionAudio || !session) {
-      stopAudioElement();
-      return;
-    }
-
-    if (audioSessionIdRef.current !== session.id) {
-      audio.pause();
-      audio.src = formatRadioSessionAudioUrl(session.id);
-      audio.load();
-      audioSessionIdRef.current = session.id;
-    }
-
-    void audio.play().catch((error) => {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        return;
-      }
-      setStreamError(error instanceof Error ? error.message : "Could not start PMR session audio.");
-    });
-  }, [session, shouldPlaySessionAudio]);
+  }, [controls, dwellTime, holdTime, scanMode, session, squelch, updateSession, onControlsChange]);
 
   useEffect(() => {
     if (pendingAction && session && session.state !== "starting" && session.state !== "tuning") {
@@ -360,7 +289,6 @@ export function PmrModule(props: {
     setStreamError("");
     try {
       await stopSession();
-      stopAudioElement();
     } catch (error) {
       setStreamError(error instanceof Error ? error.message : "Could not stop PMR session.");
     } finally {
@@ -385,8 +313,6 @@ export function PmrModule(props: {
 
   return (
     <div className="flex flex-1 overflow-hidden">
-      <audio preload="none" ref={audioRef} />
-
       <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-white/8 bg-black/10">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div className="flex items-center gap-2.5">
@@ -411,8 +337,6 @@ export function PmrModule(props: {
                 setSelectedChannelId(null);
                 if (session) {
                   void stopManagedSession();
-                } else {
-                  stopAudioElement();
                 }
               }}
               type="button"
@@ -492,11 +416,12 @@ export function PmrModule(props: {
                 ) : null}
 
                 <button
+                  aria-label={`${isPlaying && session?.mode === "manual" ? "Stop" : "Listen to"} ${channel.label}`}
                   className={cx(
                     "shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition",
                     isPlaying || startingChannelId === channel.id
                       ? "border-[var(--accent)]/35 bg-[var(--accent)]/10 text-[var(--accent)]"
-                      : "border-white/10 bg-white/[0.03] text-[var(--muted)] opacity-0 group-hover:opacity-100",
+                      : "border-white/10 bg-white/[0.03] text-[var(--muted)] radio-row-action",
                   )}
                   disabled={pendingAction?.type === "stop"}
                   onClick={(event) => {
@@ -509,7 +434,7 @@ export function PmrModule(props: {
                   }}
                   type="button"
                 >
-                  {startingChannelId === channel.id ? <Spinner /> : isPlaying && session?.mode === "manual" ? "■" : "▶"}
+                  {startingChannelId === channel.id ? <Spinner /> : isPlaying && session?.mode === "manual" ? <RadioIcon name="stop" /> : <RadioIcon name="play" />}
                 </button>
               </div>
             );
@@ -740,7 +665,7 @@ export function PmrModule(props: {
                 onClick={() => void startScan()}
                 type="button"
               >
-                ▶ Start scan
+                <RadioIcon name="play" /> Start scan
               </button>
             ) : (
               <button
@@ -791,7 +716,7 @@ export function PmrModule(props: {
                 ? <><Spinner />Starting…</>
                 : session?.mode === "manual" && playingChannelId === selectedChannelId
                   ? "Stop"
-                  : "▶ Listen"}
+                  : <><RadioIcon name="play" /> Listen</>}
             </button>
           ) : (
             <p className="text-xs text-[var(--muted)]">

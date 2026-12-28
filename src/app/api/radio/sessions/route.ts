@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { radioSupervisor } from "@/server/radio/supervisor";
+import { radioSupervisor, ReceiverConflict } from "@/server/radio/supervisor";
 import { authorizeApiRequest } from "@/server/api/auth";
 import { jsonMessage, jsonNoStore, readJsonPayload } from "@/server/api/response";
 import {
@@ -39,10 +39,11 @@ export async function POST(request: NextRequest): Promise<Response> {
   }
 
   try {
-    const snapshot = await radioSupervisor.createSession(payload.value);
+    const expected = request.headers.get("X-Receiver-Session") ?? undefined;
+    const snapshot = await radioSupervisor.createSession(payload.value, expected);
     return jsonNoStore(snapshot, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not create radio session.";
-    return jsonMessage(message, 503);
+    return jsonMessage(message, error instanceof ReceiverConflict ? 409 : 503);
   }
 }

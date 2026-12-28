@@ -1097,6 +1097,14 @@ class HackRFService {
     });
   }
 
+  isRecording(streamId: string | null): boolean {
+    if (!streamId || this.activeStream?.session.id !== streamId) return false;
+    const segment = this.activeStream.captureContext?.pendingSegment;
+    return !!segment && Boolean(
+      (segment.audioPath && !segment.savedAudioPath) || (segment.iqPath && !segment.savedIqPath),
+    );
+  }
+
   private noteCapturePath(
     sessionId: string,
     kind: "audio" | "raw_iq",

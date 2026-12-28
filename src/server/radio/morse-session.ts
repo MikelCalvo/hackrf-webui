@@ -172,6 +172,7 @@ export class MorseSession {
       telemetry: this.telemetry,
       spectrum: this.spectrum,
       audioAvailable: this.streamId !== null,
+      recording: hackrfService.isRecording(this.streamId),
       message: this.message,
       lastError: this.lastError,
       decode: { ...this.decode },

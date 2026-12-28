@@ -69,6 +69,7 @@ type NarrowbandSessionSnapshotBase = {
   streamId: string | null;
   telemetry: SignalLevelTelemetry | null;
   spectrum: SpectrumFrame | null;
+  recording: boolean;
   currentActivityEventId: string | null;
   currentBurstEventId: string | null;
   recentActivity: ActivityLogEntry[];
@@ -126,6 +127,7 @@ export type MorseSessionSnapshot = {
   audioAvailable: boolean;
   message: string;
   lastError: string | null;
+  recording: boolean;
   decode: MorseDecodeSnapshot;
 };
 
