@@ -952,8 +952,8 @@ export function Dashboard({
   }, [appLocation.sourceMode, locationModalOpen, locationReady]);
 
   useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(customStations));
-  }, [customStations]);
+    if (isFmModule) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(customStations));
+  }, [customStations, isFmModule]);
 
   useEffect(() => {
     if (audioRef.current) {

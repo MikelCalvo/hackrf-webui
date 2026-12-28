@@ -557,7 +557,7 @@ export function AirbandModule({
     if (mode === "scan") {
       return scanChannels;
     }
-    return manual ? [...channels, manual] : channels;
+    return manual && !channels.some((entry) => entry.id === manual.id) ? [...channels, manual] : channels;
   }
 
   function buildSessionRequest(
@@ -586,7 +586,7 @@ export function AirbandModule({
     setStreamError("");
     setSelectedChannelId(channel.id);
     try {
-      await createSession(buildSessionRequest("manual", channel.id.startsWith("manual-") ? channel : null));
+      await createSession(buildSessionRequest("manual", channel));
     } catch (error) {
       setStreamError(error instanceof Error ? error.message : "Could not start AIRBAND manual session.");
       setPendingAction(null);
