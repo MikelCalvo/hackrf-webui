@@ -8,6 +8,22 @@ One HackRF serves one live session. Leaving its module does not stop reception. 
 
 For API clients, `GET /api/radio/sessions` returns the current owner. Send `X-Receiver-Session: idle` on `POST /api/radio/sessions` for an idle-only start. To change modules, obtain confirmation and send the exact current session ID instead. A mismatched expectation or a cross-module request without confirmation returns `409` without stopping the current owner. Legacy FM stream URLs also refuse to take over another module. Use `PATCH` or `DELETE` on `/api/radio/sessions/{id}` to target a specific session.
 
+### FM dial and signal quality
+
+The dial covers 64 to 108 MHz. Typing alone does not tune. Press Enter or **Tune** to submit, Escape to discard, or select a step and drag the scale. A drag tunes on release. The wheel groups adjacent movements into one change. The focused scale also accepts arrow keys, Page Up/Down (five steps), Home and End. Dots mark frequencies in the filtered catalog, not confirmed broadcasts.
+
+The double arrows search for a persistent peak with occupied bandwidth in fresh WFM spectra. They do not walk the catalog or identify the broadcaster. A search needs an active FM session. It interrupts listening and clears replay. **Stop** on the dial cancels the search; **Stop** on the RX bar ends the session. Searching runs on the server for up to 20 seconds plus time to settle an outstanding change or return to the original station. A busy band, weak signals, the LO spur mask or changing conditions can cause false hits or missed stations. Fine-tune the result if needed.
+
+Send `PATCH /api/radio/sessions/{id}` with only `{"seek":1}` for up, `{"seek":-1}` for down or `{"seek":0}` to cancel. A search uses the current FM stream. The snapshot reports `seeking`, `seekMessage`, and the active and pending stations. Cancellation waits for a pending native reply before attempting to restore the starting frequency. The app does not guess whether an unacknowledged change succeeded.
+
+Read the meter below the spectrum controls while FM is active:
+
+- **RF** is filtered complex RMS in dBFS, referenced to 128 ADC counts. It is not antenna power in dBm.
+- **Floor** is the median background bin in dB relative to this spectrum's peak, excluding the tuned channel and offset-tuning spur. It is not comparable across different peaks. **Est. SNR** uses the average power within ±90 kHz above that background. Nearby stations can bias the estimate. A dash means insufficient evidence, not zero.
+- **Clipping** counts raw I/Q pairs where either component hits an 8-bit limit before demodulation. Persistent rail hits suggest reducing gain. No rail hits cannot rule out analog overload. Older native helpers and the simulator omit these counters.
+
+In **Station details**, edit LNA, VGA and audio gain, then choose **Apply to live FM**. This restarts the stream and resets replay. The comparison uses the preceding RF level on that frequency. Loading a named profile edits the controls without starting reception. Up to 20 profiles are saved in this browser; saving the same name replaces that profile.
+
 ### FM replay
 
 During a native FM retune, playback waits for the receiver to confirm the new frequency. A rejected change resumes the previous station live. If no reply arrives within five seconds, the RX strip reports the missing confirmation instead of guessing the frequency. A late reply can still settle the change. Selecting the station again after that warning opens a fresh audio stream in the same session.

@@ -34,7 +34,7 @@ The RX bar stays visible during reception, even while you review captures or ope
 
 Use the two panel buttons to open or hide the sides of each radio workspace. Drag a divider or focus it and use the arrow keys to resize. Double-click or press Enter to restore its default width. **Focus** hides both panels without losing your layout. Each module remembers its own preferences in this browser. Below 900 px, panels open as drawers; Escape closes the drawer. On phones the module bar moves to the bottom.
 
-FM station search accepts a name or frequency, including `88,9` and `88.9 MHz`. Manual tuning accepts either decimal separator.
+FM station search accepts a name or frequency, including `88,9` and `88.9 MHz`. To listen without a catalog, enter a frequency on the dial and press **Tune**. Drag the scale, turn the mouse wheel over it or use the arrow keys to move in 50, 100 or 200 kHz steps. During FM reception, the double arrows seek a signal in either direction. Seeking clears replay. [How seek and signal readings work](docs/runtime.md#fm-dial-and-signal-quality).
 
 While listening to FM, use **−10**, **−30** or the timeline to replay recent audio. Pause listening without stopping reception, select **Go live** to catch up or **Clip** to download a WAV. On a phone, tap the rewind icon in the RX bar first. [Buffer length, browser support and clip selection](docs/runtime.md#fm-replay).
 
