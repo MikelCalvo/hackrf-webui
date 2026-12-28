@@ -6,7 +6,7 @@ import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/compo
 import { RadioIcon } from "@/components/radio-icon";
 import { StationFavoriteButton, useFavoriteFrequencies, useLibraryData } from "@/components/station-library";
 import { FmHybridBadges, FmHybridDetails, FmHybridFilterSelect } from "@/components/fm-hybrid";
-import { useFmHistory } from "@/components/fm-scans";
+import { FmScanPanel, useFmHistory } from "@/components/fm-scans";
 import { useCurrentFmRds } from "@/components/fm-rds";
 import { fmSite } from "@/lib/fm-site";
 import { buildFmHybridRows, currentFmDetailRds, filterFmHybridRows, isCurrentFmDetailStation, type FmHybridFilter } from "@/lib/fm-hybrid";
@@ -1092,6 +1092,10 @@ export function Dashboard({
     site, scope: siteScope, catalog: visible, knownStations, records: history.stations,
     favorites: savedStations, showDiscoveries,
   }), [site, siteScope, visible, knownStations, history.stations, savedStations, showDiscoveries]);
+  const surveyCatalog = useMemo(() => hybrid.rows
+    .filter(({ origin, station }) => origin === "catalog" && station.location.cityId === siteScope.cityId
+      && station.location.countryId === siteScope.countryId)
+    .map(({ station }) => station), [hybrid, siteScope]);
   const rows = useMemo(() => filterFmHybridRows(hybrid, receptionFilter)
     .filter(({ station }) => matchesStationSearch(station, deferredQuery)), [deferredQuery, hybrid, receptionFilter]);
   const hybridLookup = useMemo(() => new Map([...hybrid.rows, ...hybrid.favoriteRows].map((row) => [row.station.id, row])), [hybrid]);
@@ -1112,9 +1116,9 @@ export function Dashboard({
 
   const actualPlayingId = useMemo(
     () =>
-      !isFmModule || !fmSession
+      !isFmModule || !fmSession || fmSession.state === "error"
         ? null
-        : dialId ?? (fmSession.state === "active" && fmSession.activeStation && hybridLookup.has(fmSession.activeStation.id)
+        : fmSession.scan ? fmSession.activeStation?.id ?? null : dialId ?? (fmSession.state === "active" && fmSession.activeStation && hybridLookup.has(fmSession.activeStation.id)
           ? fmSession.activeStation.id : null) ??
       resolvePlayingStationId(visible, hardware?.activeStream ?? null)
       ?? resolvePlayingStationId(allStations, hardware?.activeStream ?? null)
@@ -1123,7 +1127,7 @@ export function Dashboard({
   );
   const pendingPlayingId = useMemo(
     () =>
-      !isFmModule || !fmSession || fmSession.state === "error"
+      !isFmModule || !fmSession || !!fmSession.scan || fmSession.state === "error"
         ? null
         :
       resolvePendingStationId(visible, hardware?.activeStream ?? null)
@@ -1268,7 +1272,7 @@ export function Dashboard({
     setStartingStationId(station.id);
     try {
       const { id, name, freqMhz } = station;
-      await createSession({ kind: "fm", module: "fm", station: { id, name, freqMhz }, controls });
+      await createSession({ kind: "fm", module: "fm", station: { id, name, freqMhz }, controls, site });
       void refreshHardware();
     } catch (error) {
       if (fmRequestSeqRef.current === requestId) {
@@ -1465,7 +1469,7 @@ export function Dashboard({
   const shouldShowSelectCountryState =
     isFmModule && receptionFilter === "all" && rows.length === 0 && activeCountry === "all" && customStations.length === 0 && !transientStation;
   const fmPhase =
-    isFmModule && hardware?.activeStream?.demodMode === "wfm"
+    isFmModule && !fmSession?.scan && hardware?.activeStream?.demodMode === "wfm"
       ? hardware.activeStream.phase
       : null;
   const transitionStationId =
@@ -1861,7 +1865,7 @@ export function Dashboard({
                     <button className={cx("flex-1", CLS_BTN_PRIMARY)} type="submit">
                       Save
                     </button>
-                    <button aria-label="Tune FM frequency" className={CLS_BTN_GHOST} onClick={() => void tuneDraft()} type="button">
+                    <button aria-label="Tune FM frequency" disabled={!!fmSession?.scan} className={CLS_BTN_GHOST} onClick={() => void tuneDraft()} type="button">
                       <RadioIcon name="play" />
                     </button>
                   </div>
@@ -1884,6 +1888,8 @@ export function Dashboard({
           </RadioWorkspacePanel>
 
           <RadioWorkspaceMain>
+            <FmScanPanel site={site} history={history} historyError={historyError} session={fmSession} catalog={surveyCatalog}
+              onScan={async (scan) => { setStreamError(""); await updateSession({ scan }); }} onTune={tuneDial} />
             <FmDial session={fmSession} selected={selected} catalog={visible} favorites={favorites}
               changingStation={startingStationId !== null} onTune={tuneDial} onSeek={seekFm} error={streamError} />
 
@@ -2018,7 +2024,7 @@ export function Dashboard({
 
                           void startListening(station);
                         }}
-                        disabled={isPending}
+                        disabled={isPending || (!!fmSession?.scan && !isPlaying)}
                         type="button"
                       >
                         {isPending ? <Spinner /> : isPlaying ? <RadioIcon name="stop" /> : <RadioIcon name="play" />}
@@ -2214,8 +2220,8 @@ export function Dashboard({
                         : "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--foreground)] hover:border-[var(--accent)]/70 hover:bg-[var(--accent)]/20 disabled:cursor-not-allowed disabled:opacity-40",
                     )}
                     disabled={
-                      transitionStationId !== null
-                      && transitionStationId !== selected.id
+                      (!!fmSession?.scan && actualPlayingId !== selected.id)
+                      || (transitionStationId !== null && transitionStationId !== selected.id)
                     }
                     onClick={() => {
                       if (actualPlayingId === selected.id) {
