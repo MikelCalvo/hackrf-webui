@@ -495,6 +495,35 @@ test("RDS cannot survive a stopped stream or arrive from its retired stderr on a
   assert.equal(radioSupervisor.getSession(id), null);
 });
 
+test("simulator survey follows every virtual station, returns and remains cancellable mid-verification", async (t) => {
+  const { current, update, tick, events } = await setup(t, true);
+  const original = current().streamId;
+  for (const cancel of [false, true]) {
+    await update({ scan: "start" });
+    const id = current().scan?.id;
+    assert.ok(id);
+    let cancelled = false;
+    for (let i = 0; i < 1800 && current().scan; i++) {
+      tick(100);
+      if (cancel && !cancelled && current().scan?.found === 3) {
+        await update({ scan: "cancel" });
+        cancelled = true;
+      }
+    }
+    assert.equal(current().scan, null);
+    assert.deepEqual(current().activeStation, origin);
+    assert.equal(current().streamId, original);
+    assert.ok(current().audioAvailable);
+    const entry = scans.find((scan) => scan.id === id)!;
+    assert.equal(entry.status, cancel ? "cancelled" : "complete");
+    assert.deepEqual(entry.results.map((r) => r.freqHz), Array.from({ length: cancel ? 3 : 34 }, (_,i) => 87900000 + 600000*i));
+    assert.ok(entry.results.every((r) => r.snrDb && !r.pi && !r.ps));
+  }
+  assert.equal(recents.length, 1);
+  assert.equal(observations.length, 0);
+  assert.ok(events.every(({ snapshot: s }) => s.kind === "fm" && (!s.scan || (!s.rds && !s.audioAvailable && !s.spectrum))));
+});
+
 test("non-WFM streams and the simulator never feed the RDS decoder", async (t) => {
   const { hackrfService, radioSupervisor, id, current, tick } = await setup(t, true);
   const streamId = current().streamId!;
