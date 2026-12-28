@@ -310,6 +310,8 @@ export class FmSession {
         if (this.request.site && this.request.site.key !== this.site.key) {
           this.site = this.request.site;
           this.resetEvidence();
+          hackrfService.suspendWfmRds(this.streamId, true);
+          hackrfService.suspendWfmRds(this.streamId, false);
         }
         this.publishSnapshot(`${streamLabel(this.request.station)} remains on air.`);
       }

@@ -8,7 +8,9 @@ export function validFmSite(value: unknown): value is FmSite {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const { key, label } = value as Partial<FmSite>;
   return Object.keys(value).length === 2 && typeof key === "string" && /^[a-zA-Z0-9:_.,-]{1,128}$/.test(key)
-    && typeof label === "string" && !!label.trim() && label.length <= 96 && !/[\p{Cc}\p{Cf}]/u.test(label);
+    && /^(?:local|(?:city|country):[a-zA-Z0-9._-]+|grid:-?\d{1,2}\.\d{2},-?\d{1,3}\.\d{2})$/.test(key)
+    && typeof label === "string" && !/\d[.,]\d{3,}/.test(key + " " + label)
+    && !!label.trim() && label.length <= 96 && !/[\p{Cc}\p{Cf}]/u.test(label);
 }
 
 // Snapshot the receiver's configured area at tune time, not the station's
