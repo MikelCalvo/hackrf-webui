@@ -101,6 +101,50 @@ test("returning to a running receiver does not retune it or change its controls"
   expect(active).toMatchObject({ id, controls: data.controls, squelch: data.squelch, recording: false });
 });
 
+test("FM explorer uses the live session, persists partial history and resumes audio at the origin", async ({ page, request }, info) => {
+  await page.goto("/fm");
+  const dial = page.getByLabel("Dial frequency in MHz");
+  await expect(dial).toHaveValue("88.00");
+  await dial.fill("99.9");
+  await expect(dial).toHaveValue("99.9");
+  await page.getByRole("button", { name: "Tune dial" }).click();
+  const bar = page.getByRole("region", { name: "Active receiver" });
+  const audio = () => bar.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime);
+  await expect.poll(audio).toBeGreaterThan(0.1);
+  const current = async () => (await (await request.get(endpoint)).json()).sessions[0];
+  const original = await current();
+  expect(original.site?.key).toBe("city:es-bilbao");
+  const history = async () => (await request.get("/api/fm/history?site=city%3Aes-bilbao")).json();
+  await expect.poll(async () => (await history()).stations.some((s: {freqHz: number}) => s.freqHz === 99900000)).toBe(true);
+  await page.getByRole("button", { name: "FM band explorer" }).click();
+  const panel = page.getByRole("dialog", { name: "FM band explorer" });
+  await panel.getByRole("button", { name: "Start FM survey" }).click();
+  await expect(panel.getByRole("progressbar")).toHaveAttribute("max", "21");
+  const running = await current();
+  expect(running.audioAvailable).toBe(false);
+  expect(running.rds).toBeNull();
+  expect(running.activeStation).toEqual(original.activeStation);
+  await expect.poll(async () => (await current()).scan?.index).toBeGreaterThan(1);
+  await page.screenshot({ path: info.outputPath("sweep.png") });
+  await page.keyboard.press("Escape");
+  await expect(dial).toBeDisabled();
+  await expect(page.getByLabel("FM stations", { exact: true }).getByRole("button", { name: /^Listen to/ }).first()).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel FM survey" }).click();
+  await expect(dial).toBeEnabled();
+  const restored = await current();
+  expect(restored).toMatchObject({ id: original.id, streamId: original.streamId, activeStation: original.activeStation, scan: null, audioAvailable: true });
+  await expect.poll(audio).toBeGreaterThan(0.1);
+  const saved = await history();
+  expect(saved.simulated).toBe(true);
+  expect(saved.scans[0]).toMatchObject({ id: running.scan.id, status: "cancelled", results: [] });
+  expect((await (await request.get("/api/fm/history?site=city%3Aelsewhere")).json()).scans).toEqual([]);
+  await page.getByRole("button", { name: "FM band explorer" }).click();
+  await expect(panel.getByText(/^Partial · Cancelled ·/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await bar.getByRole("button", { name: "Stop receiver" }).click();
+  await expect(bar).toHaveCount(0);
+});
+
 test("FM retunes in place and the player survives navigation", async ({ page, request }) => {
   await page.goto("/fm");
   await page.getByRole("button", { name: /add preset/i }).click();

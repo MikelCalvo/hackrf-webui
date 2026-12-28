@@ -34,6 +34,7 @@ test.describe("Token-protected release smoke", () => {
       ["/api/activity-summary", 200],
       ["/api/hardware", 200],
       ["/api/library", 200],
+      ["/api/fm/history?site=local", 200],
       ["/api/library?export=1", 200],
       ["/api/sigint/captures", 200],
       ["/api/sigint/captures/missing-capture", 404],
