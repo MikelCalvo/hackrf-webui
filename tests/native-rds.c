@@ -1,7 +1,9 @@
 // Synthetic FM multiplex -> signed HackRF IQ -> production callback. No USB.
+#ifndef RDS_FEED_ONLY
 #define main hackrf_cli_main
 #include "../native/hackrf_audio_stream.c"
 #undef main
+#endif
 #include <assert.h>
 
 // Fixed on-air MSB-first words, including ten check bits and block offsets.
@@ -54,6 +56,7 @@ static void feed(stream_state_t *s, int source, double ppm, double seconds)
     }
 }
 
+#ifndef RDS_FEED_ONLY
 int main(int argc, char **argv)
 {
     const bool audio_only = argc == 2 && !strcmp(argv[1], "audio-only");
@@ -88,3 +91,4 @@ int main(int argc, char **argv)
     cleanup_state(&s);
     return 0;
 }
+#endif

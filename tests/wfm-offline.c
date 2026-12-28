@@ -33,6 +33,25 @@ int hackrf_set_freq(hackrf_device* dev, uint64_t hz) {
     return 0;
 }
 
+#ifdef RDS_SURVEY_TEST
+#define RDS_FEED_ONLY
+#include "native-rds.c"
+
+int hackrf_is_streaming(hackrf_device* dev) {
+    static int step;
+    switch (++step) {
+    case 1:
+        feed(context, 0, 0, 0.43);
+        return HACKRF_TRUE; // run the actual CLI input loop
+    case 2:
+        // Four outstanding full-size old transfers, then the new station.
+        feed(context, 5, 0, 4 * 131072.0 / 2000000);
+        feed(context, 1, 0, 0.51);
+        return HACKRF_TRUE;
+    default: return 0;
+    }
+}
+#else
 int hackrf_is_streaming(hackrf_device* dev) {
     // WFM tunes 250 kHz above the requested frequency. The origin carries
     // 440 Hz, the exploratory station 2600 Hz. Delay four USB completions.
@@ -51,3 +70,4 @@ int hackrf_is_streaming(hackrf_device* dev) {
     hackrf_transfer transfer = { .rx_ctx = context, .buffer = iq, .valid_length = sizeof(iq), .buffer_length = sizeof(iq) };
     return callback(&transfer) ? 0 : HACKRF_TRUE;
 }
+#endif
