@@ -79,20 +79,19 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
   return (
     <section className="rounded-2xl border border-white/8 bg-[linear-gradient(180deg,rgba(12,18,31,0.95),rgba(8,12,22,0.9))] p-4 shadow-[0_20px_50px_rgba(0,0,0,0.35)]">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="font-mono text-[9px] uppercase tracking-[0.26em] text-[var(--accent)]">
+        <div className="min-w-0">
+          <p className="font-mono text-[11px] uppercase tracking-[0.26em] text-[var(--accent)]">
             Coverage status
           </p>
           <h3 className="mt-1 text-sm font-semibold text-[var(--foreground)]">
             Per-country FM quality
           </h3>
           <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-            Runtime metadata now marks each country as active, partial, or manual and keeps the
-            source story visible before you load a shard.
+            Country availability and source quality.
           </p>
         </div>
         <div className="rounded-xl border border-white/8 bg-white/[0.03] px-2.5 py-2 text-right">
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)]">
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[var(--muted)]">
             Catalog
           </p>
           <p className="mt-0.5 font-mono text-sm text-[var(--foreground)]">
@@ -103,7 +102,7 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
 
       <div className="mt-4 grid grid-cols-2 gap-2">
         <div className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2">
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--muted)]">
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[var(--muted)]">
             Active
           </p>
           <p className="mt-1 text-sm font-semibold text-[var(--foreground)]">
@@ -111,7 +110,7 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
           </p>
         </div>
         <div className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2">
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--muted)]">
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[var(--muted)]">
             Partial
           </p>
           <p className="mt-1 text-sm font-semibold text-[var(--foreground)]">
@@ -119,7 +118,7 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
           </p>
         </div>
         <div className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2">
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--muted)]">
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[var(--muted)]">
             Manual
           </p>
           <p className="mt-1 text-sm font-semibold text-[var(--foreground)]">
@@ -127,7 +126,7 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
           </p>
         </div>
         <div className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2">
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[var(--muted)]">
+          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-[var(--muted)]">
             Stations
           </p>
           <p className="mt-1 text-sm font-semibold text-[var(--foreground)]">
@@ -138,10 +137,10 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
 
       <div className="mt-4 rounded-xl border border-white/8 bg-black/20 p-2">
         <div className="mb-2 flex items-center justify-between px-1">
-          <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--muted)]">
+          <span className="font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--muted)]">
             Countries
           </span>
-          <span className="font-mono text-[9px] text-[var(--muted)]">
+          <span className="font-mono text-[11px] text-[var(--muted)]">
             Sorted by quality score
           </span>
         </div>
@@ -159,12 +158,12 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h4 className="truncate text-sm font-medium text-[var(--foreground)]">
+                      <h4 className="break-words text-sm font-medium text-[var(--foreground)]">
                         {country.name}
                       </h4>
                       <span
                         className={cx(
-                          "rounded-full border px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em]",
+                          "rounded-full border px-2 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em]",
                           tone.badge,
                         )}
                       >
@@ -177,16 +176,16 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
                         {formatLabel(country.coverageStatus)}
                       </span>
                     </div>
-                    <p className="mt-1 font-mono text-[10px] text-[var(--muted)]">
+                    <p className="mt-1 font-mono text-[11px] text-[var(--muted)]">
                       {country.code} · {formatCount(country.stationCount)} presets ·{" "}
                       {formatCount(country.cityCount)} cities
                     </p>
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="font-mono text-[10px] text-[var(--foreground)]">
+                    <p className="font-mono text-[11px] text-[var(--foreground)]">
                       {country.coverageScore}%
                     </p>
-                    <p className="font-mono text-[10px] text-[var(--muted)]">quality</p>
+                    <p className="font-mono text-[11px] text-[var(--muted)]">quality</p>
                   </div>
                 </div>
 
@@ -198,20 +197,20 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
                 </div>
 
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
+                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
                     {formatLabel(country.sourceQuality)}
                   </span>
-                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
+                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
                     {formatLabel(country.coverageTier)}
                   </span>
-                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
+                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
                     {formatLabel(country.coverageScope)}
                   </span>
-                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
+                  <span className="rounded-full border border-white/8 bg-black/20 px-2 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em] text-[var(--muted-strong)]">
                     {formatCount(country.sourceCount)} sources
                   </span>
                   {country.cachedFallbackUsed ? (
-                    <span className="rounded-full border border-amber-400/20 bg-amber-400/8 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-amber-200">
+                    <span className="rounded-full border border-amber-400/20 bg-amber-400/8 px-2 py-0.5 font-mono text-[11px] uppercase tracking-[0.12em] text-amber-200">
                       cached fallback
                     </span>
                   ) : null}
@@ -229,7 +228,7 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
                 ) : null}
 
                 {country.lastImportedAt ? (
-                  <p className="mt-1 font-mono text-[10px] text-[var(--muted)]">
+                  <p className="mt-1 font-mono text-[11px] text-[var(--muted)]">
                     Last imported: {country.lastImportedAt}
                   </p>
                 ) : null}
@@ -241,7 +240,7 @@ export function CoverageStatusPanel({ manifest }: { manifest: CatalogManifest })
                 ) : null}
 
                 {country.notesPath ? (
-                  <p className="mt-1 font-mono text-[10px] text-[var(--muted)]">
+                  <p className="mt-1 break-all font-mono text-[11px] text-[var(--muted)]">
                     Notes: {country.notesPath}
                   </p>
                 ) : null}

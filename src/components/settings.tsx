@@ -29,8 +29,7 @@ function Toggle({ checked, disabled, label, onChange }: { checked: boolean; disa
       aria-checked={checked}
       aria-label={label}
       className={cx(
-        "relative h-7 w-12 rounded-full border transition",
-        checked ? "border-cyan-300/40 bg-cyan-300/20" : "border-white/12 bg-black/30",
+        "relative grid h-11 w-12 shrink-0 place-items-center rounded-full transition focus-visible:outline focus-visible:outline-cyan-300",
         disabled && "cursor-not-allowed opacity-50",
       )}
       disabled={disabled}
@@ -38,14 +37,16 @@ function Toggle({ checked, disabled, label, onChange }: { checked: boolean; disa
       role="switch"
       type="button"
     >
-      <span className={cx("absolute top-1 h-[18px] w-[18px] rounded-full transition", checked ? "left-6 bg-cyan-200" : "left-1 bg-slate-500")} />
+      <span aria-hidden="true" className={cx("relative h-7 w-12 rounded-full border transition", checked ? "border-cyan-300/40 bg-cyan-300/20" : "border-white/12 bg-black/30")}>
+        <span className={cx("absolute top-1 h-[18px] w-[18px] rounded-full transition", checked ? "left-6 bg-cyan-200" : "left-1 bg-slate-500")} />
+      </span>
     </button>
   );
 }
 
 function StatusPill({ label, tone = "muted" }: { label: string; tone?: "good" | "warn" | "bad" | "muted" }) {
   return <span className={cx(
-    "rounded-full border px-2.5 py-1 font-mono text-[9px] font-semibold uppercase tracking-[0.14em]",
+    "rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-[0.14em]",
     tone === "good" && "border-emerald-400/25 bg-emerald-400/10 text-emerald-200",
     tone === "warn" && "border-amber-400/25 bg-amber-400/10 text-amber-200",
     tone === "bad" && "border-rose-400/25 bg-rose-400/10 text-rose-200",
@@ -53,17 +54,17 @@ function StatusPill({ label, tone = "muted" }: { label: string; tone?: "good" | 
   )}>{label}</span>;
 }
 
-function SettingRow({ title, detail, badge, children }: { title: string; detail: string; badge?: string; children: React.ReactNode }) {
+function SettingRow({ title, detail, badge, children, wideControl = false }: { title: string; detail: string; badge?: string; children: React.ReactNode; wideControl?: boolean }) {
   return (
-    <div className="flex min-h-20 items-center justify-between gap-6 border-b border-white/[0.06] px-5 py-4 last:border-0">
+    <div className={cx("flex min-h-20 gap-3 border-b border-white/[0.06] px-3 py-4 last:border-0 sm:gap-6 sm:px-5", wideControl ? "flex-col sm:flex-row sm:items-center sm:justify-between" : "items-center justify-between")}>
       <div className="min-w-0">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 className="text-sm font-semibold text-[var(--foreground)]">{title}</h3>
           {badge ? <StatusPill label={badge} tone={badge === "LIVE" ? "good" : "muted"} /> : null}
         </div>
         <p className="mt-1 max-w-2xl text-xs leading-5 text-[var(--muted)]">{detail}</p>
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className={wideControl ? "w-full min-w-0 sm:max-w-64" : "shrink-0"}>{children}</div>
     </div>
   );
 }
@@ -176,47 +177,62 @@ export function SettingsModule({ onSettingsChanged }: { onSettingsChanged: (sett
   }
 
   return (
-    <main className="flex min-w-0 flex-1 overflow-hidden bg-[radial-gradient(circle_at_top_right,rgba(34,211,238,0.06),transparent_34%)]">
-      <aside className="w-64 shrink-0 border-r border-white/8 bg-black/10 p-4">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden min-[1100px]:flex-row bg-[radial-gradient(circle_at_top_right,rgba(34,211,238,0.06),transparent_34%)]">
+      <aside className="hidden w-56 shrink-0 overflow-y-auto border-r border-white/8 bg-black/10 p-4 min-[1100px]:block xl:w-64">
         <div className="mb-6 px-2">
-          <p className="font-mono text-[10px] uppercase tracking-[0.24em] text-cyan-300">Receiver control</p>
+          <p className="font-mono text-[11px] uppercase tracking-[0.24em] text-cyan-300">Receiver control</p>
           <h1 className="mt-2 text-xl font-semibold text-[var(--foreground)]">Settings</h1>
           <p className="mt-2 text-xs leading-5 text-[var(--muted)]">Persistent preferences for this receiver. Opening this page never acquires or changes the HackRF.</p>
         </div>
         <nav className="space-y-1" aria-label="Settings sections">
-          {SECTIONS.map((section) => <button key={section.id} className={cx("w-full rounded-xl border px-3 py-3 text-left transition", activeSection === section.id ? "border-cyan-300/25 bg-cyan-300/8" : "border-transparent hover:border-white/8 hover:bg-white/[0.025]")} onClick={() => setActiveSection(section.id)} type="button"><span className="block text-sm font-medium">{section.label}</span><span className="mt-1 block text-[10px] text-[var(--muted)]">{section.detail}</span></button>)}
+          {SECTIONS.map((section) => <button key={section.id} aria-current={activeSection === section.id ? "true" : undefined} className={cx("w-full rounded-xl border px-3 py-3 text-left transition", activeSection === section.id ? "border-cyan-300/25 bg-cyan-300/8" : "border-transparent hover:border-white/8 hover:bg-white/[0.025]")} onClick={() => setActiveSection(section.id)} type="button"><span className="block text-sm font-medium">{section.label}</span><span className="mt-1 block text-[11px] text-[var(--muted)]">{section.detail}</span></button>)}
         </nav>
       </aside>
 
-      <section className="min-w-0 flex-1 overflow-y-auto p-6">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/8 bg-black/10 px-3 py-2 sm:px-5 min-[1100px]:hidden">
+        <h1 className="text-lg font-semibold">Settings</h1>
+        <select
+          aria-label="Settings section"
+          className={cx(CLS_INPUT, "min-h-11 !w-auto max-w-full !text-base")}
+          value={activeSection}
+          onChange={(event) => {
+            const section = SECTIONS.find((item) => item.id === event.target.value);
+            if (section) setActiveSection(section.id);
+          }}
+        >
+          {SECTIONS.map((section) => <option key={section.id} value={section.id}>{section.label}</option>)}
+        </select>
+      </div>
+
+      <section key={activeSection} className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-5 lg:p-6">
         <div className="mx-auto max-w-5xl">
-          <div className="mb-5 flex items-center justify-between gap-4">
-            <div><p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[var(--muted)]">Settings V1</p><h2 className="mt-1 text-2xl font-semibold">{SECTIONS.find((item) => item.id === activeSection)?.label}</h2></div>
-            <div className="flex items-center gap-2">{savedMessage ? <StatusPill label={savedMessage} tone="good" /> : null}{busy ? <Spinner /> : null}</div>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div><h2 className="text-xl font-semibold sm:text-2xl">{SECTIONS.find((item) => item.id === activeSection)?.label}</h2></div>
+            <div aria-live="polite" className="flex items-center gap-2">{savedMessage ? <StatusPill label={savedMessage} tone="good" /> : null}{busy ? <Spinner /> : null}</div>
           </div>
           {error ? <div className="mb-4 rounded-xl border border-rose-400/25 bg-rose-400/8 px-4 py-3 text-sm text-rose-100">{error}</div> : null}
 
           {activeSection === "general" && values ? <div className="overflow-hidden rounded-2xl border border-white/8 bg-black/15">
             <SettingRow title="Restore last operational module" detail="Return to the last RF or SIGINT module on the next browser run. Settings itself is never remembered as the startup page." badge="NEXT RUN"><Toggle checked={values.general.restoreLastModule} disabled={busy} label="Restore last operational module" onChange={(checked) => void save({ general: { restoreLastModule: checked } })} /></SettingRow>
-            <SettingRow title="Default module" detail="Used when restore-last is disabled or no previous module is available." badge="NEXT RUN"><select aria-label="Default module" className={CLS_INPUT} disabled={busy} value={values.general.defaultModule ?? ""} onChange={(event) => void save({ general: { defaultModule: event.target.value ? event.target.value as AppModuleId : null } })}><option value="">Built-in default</option>{APP_MODULES.map((module) => <option key={module.id} value={module.id}>{module.label}</option>)}</select></SettingRow>
+            <SettingRow title="Default module" detail="Used when restore-last is disabled or no previous module is available." badge="NEXT RUN" wideControl><select aria-label="Default module" className={CLS_INPUT} disabled={busy} value={values.general.defaultModule ?? ""} onChange={(event) => void save({ general: { defaultModule: event.target.value ? event.target.value as AppModuleId : null } })}><option value="">Built-in default</option>{APP_MODULES.map((module) => <option key={module.id} value={module.id}>{module.label}</option>)}</select></SettingRow>
           </div> : null}
 
           {activeSection === "sidebar" && values ? <div className="overflow-hidden rounded-2xl border border-white/8 bg-black/15">
             <SettingRow title="Compact sidebar" detail="Reduce the navigation width and hide frequency subtitles. The Settings control remains pinned at the bottom." badge="LIVE"><Toggle checked={values.sidebar.compact} disabled={busy} label="Compact sidebar" onChange={(checked) => void save({ sidebar: { compact: checked } })} /></SettingRow>
-            <div className="p-5"><h3 className="text-sm font-semibold">Visible operational modules</h3><p className="mt-1 text-xs text-[var(--muted)]">At least one module must remain visible. This does not stop running sessions or delete data.</p><div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">{APP_MODULES.map((module) => <button key={module.id} aria-pressed={visibleSet.has(module.id)} className={cx("rounded-xl border px-3 py-3 text-left transition", visibleSet.has(module.id) ? "border-cyan-300/25 bg-cyan-300/8 text-cyan-100" : "border-white/8 bg-white/[0.02] text-[var(--muted)]")} disabled={busy || (visibleSet.has(module.id) && visibleSet.size === 1)} onClick={() => toggleVisibleModule(module.id)} type="button"><span className="block text-xs font-semibold uppercase">{module.label}</span><span className="mt-1 block font-mono text-[9px] opacity-65">{module.band}</span></button>)}</div></div>
+            <div className="p-5"><h3 className="text-sm font-semibold">Visible operational modules</h3><p className="mt-1 text-xs text-[var(--muted)]">At least one module must remain visible. This does not stop running sessions or delete data.</p><div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">{APP_MODULES.map((module) => <button key={module.id} aria-pressed={visibleSet.has(module.id)} className={cx("rounded-xl border px-3 py-3 text-left transition", visibleSet.has(module.id) ? "border-cyan-300/25 bg-cyan-300/8 text-cyan-100" : "border-white/8 bg-white/[0.02] text-[var(--muted)]")} disabled={busy || (visibleSet.has(module.id) && visibleSet.size === 1)} onClick={() => toggleVisibleModule(module.id)} type="button"><span className="block text-xs font-semibold uppercase">{module.label}</span><span className="mt-1 block font-mono text-[11px] opacity-65">{module.band}</span></button>)}</div></div>
           </div> : null}
 
           {activeSection === "ai" && values && analysis ? <div className="overflow-hidden rounded-2xl border border-white/8 bg-black/15">
             <SettingRow title="Enable local AI analysis" detail={analysis.lockedByRuntime ? analysis.runtimePolicyReason ?? "Disabled by runtime policy." : "LIVE. When disabled, new jobs are not queued and queued jobs are not claimed. A job already running is allowed to finish."} badge="LIVE"><Toggle checked={analysis.lockedByRuntime ? false : values.ai.enabled} disabled={busy || analysis.lockedByRuntime} label="Enable local AI analysis" onChange={(checked) => updateAi("enabled", checked)} /></SettingRow>
             <SettingRow title="CPU threads" detail="Applied to the next analysis job. This never restarts an RF session." badge="NEXT JOB"><input aria-label="AI CPU threads" className={`${CLS_INPUT} w-24`} disabled={busy || analysis.lockedByRuntime} max={8} min={1} type="number" value={values.ai.cpuThreads} onChange={(event) => updateAi("cpuThreads", Number(event.target.value))} /></SettingRow>
-            <SettingRow title="Hotwords" detail="Optional receiver-specific vocabulary for the next transcription job. No model or network download is triggered." badge="NEXT JOB">
-              <form className="flex max-w-72 flex-wrap items-center gap-2" onSubmit={async (event) => {
+            <SettingRow title="Hotwords" detail="Optional receiver-specific vocabulary for the next transcription job. No model or network download is triggered." badge="NEXT JOB" wideControl>
+              <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={async (event) => {
                 event.preventDefault();
                 if (canSaveHotwords && await save({ ai: { hotwords: hotwords.trim() } })) {
                   setHotwordsDraft(null);
                 }
               }}>
-                <input aria-label="AI hotwords" className={`${CLS_INPUT} w-72`} disabled={busy || analysis.lockedByRuntime} maxLength={1000} placeholder="mayday, coast guard" value={hotwords} onChange={(event) => setHotwordsDraft(event.target.value)} />
+                <input aria-label="AI hotwords" className={CLS_INPUT} disabled={busy || analysis.lockedByRuntime} maxLength={1000} placeholder="mayday, coast guard" value={hotwords} onChange={(event) => setHotwordsDraft(event.target.value)} />
                 <button className={CLS_BTN_PRIMARY} disabled={!canSaveHotwords} type="submit">Save hotwords</button>
               </form>
             </SettingRow>
@@ -248,7 +264,7 @@ export function SettingsModule({ onSettingsChanged }: { onSettingsChanged: (sett
 
           {activeSection === "diagnostics" && analysis ? <div className="overflow-hidden rounded-2xl border border-white/8 bg-black/15"><div className="grid grid-cols-2 gap-px bg-white/[0.06] md:grid-cols-3">{[
             ["AI policy", analysis.enabled ? "Enabled" : "Paused"], ["Runtime", analysis.runtimeInstalled ? (analysis.runtimeHealthy === false ? "Error" : "Installed") : "Missing"], ["Worker", analysis.processing ? "Processing" : analysis.workerRunning ? "Ready" : "Idle"], ["Queued", String(analysis.queuedJobs)], ["Held queue", String(analysis.heldQueuedJobs)], ["Running jobs", String(analysis.runningJobs)],
-          ].map(([label, value]) => <div className="bg-[var(--background)]/85 p-5" key={label}><p className="font-mono text-[9px] uppercase tracking-[0.18em] text-[var(--muted)]">{label}</p><p className="mt-2 text-lg font-semibold">{value}</p></div>)}</div><div className="flex items-center justify-between gap-4 p-5"><p className="text-xs leading-5 text-[var(--muted)]">Diagnostics expose status only. They do not include credentials, private paths or receiver serials.</p><button className={CLS_BTN_GHOST} disabled={busy} onClick={() => void load(true)} type="button">Refresh diagnostics · refreshRuntime=1</button></div></div> : null}
+          ].map(([label, value]) => <div className="bg-[var(--background)]/85 p-5" key={label}><p className="font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--muted)]">{label}</p><p className="mt-2 text-lg font-semibold">{value}</p></div>)}</div><div className="flex flex-wrap items-center justify-between gap-3 p-4"><p className="min-w-0 grow basis-56 text-xs leading-5 text-[var(--muted)]">Diagnostics expose status only, without credentials, private paths or receiver serials.</p><button className={cx(CLS_BTN_GHOST, "min-h-11")} disabled={busy} onClick={() => void load(true)} type="button">Refresh diagnostics</button></div></div> : null}
         </div>
       </section>
     </main>

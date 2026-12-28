@@ -1,10 +1,63 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { apiFetch } from "@/lib/api-client";
+import { APP_MODULES, getAppModulePath, readStoredAppModule } from "@/lib/modules";
 import type { RuntimeDiagnostics } from "@/lib/runtime-diagnostics";
 import { CLS_BTN_GHOST, Spinner, cx } from "@/components/module-ui";
+
+const views = [...APP_MODULES, { path: "/settings", label: "Settings" }];
+
+function moduleUrl(raw: string | undefined, fmOnly: boolean): URL | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw, window.location.origin);
+    return url.origin === window.location.origin && views.some(({ path }) => path === url.pathname)
+      && (!fmOnly || url.pathname === "/fm") ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function previousModule(fmOnly: boolean): URL | null {
+  const navigation = window.navigation;
+  const index = navigation?.currentEntry?.index ?? -1;
+  const entry = index > 0 ? navigation.entries()[index - 1] : undefined;
+  // Only traverse known in-app history. A direct load can follow an unrelated visit.
+  return entry?.sameDocument ? moduleUrl(entry.url ?? undefined, fmOnly) : null;
+}
+
+function observeNavigation(callback: () => void) {
+  window.navigation?.addEventListener("currententrychange", callback);
+  return () => window.navigation?.removeEventListener("currententrychange", callback);
+}
+
+export function ReturnToModuleLink({ fmOnly = false }: { fmOnly?: boolean }) {
+  const href = useSyncExternalStore(observeNavigation, () => {
+    const returnTo = new URLSearchParams(window.location.search).get("returnTo");
+    const from = previousModule(fmOnly) ?? moduleUrl(returnTo ?? undefined, fmOnly) ?? moduleUrl(document.referrer, fmOnly);
+    if (from) return `${from.pathname}${from.search}${from.hash}`;
+    return getAppModulePath((fmOnly ? null : readStoredAppModule()) ?? "fm");
+  }, () => "/fm");
+  const label = views.find(({ path }) => href.split(/[?#]/, 1)[0] === path)?.label ?? "FM";
+
+  return (
+    <Link
+      className={cx(CLS_BTN_GHOST, "min-h-11")}
+      href={href}
+      onNavigate={(event) => {
+        if (previousModule(fmOnly)) {
+          event.preventDefault();
+          window.history.back();
+        }
+      }}
+    >
+      <span aria-hidden="true">←</span> Back to {label}
+    </Link>
+  );
+}
 
 type Probe = {
   path: string;
@@ -43,7 +96,7 @@ function StatusBadge({ value }: { value: string }) {
 
 function ProbeRow({ name, probe }: { name: string; probe: Probe }) {
   return (
-    <div className="grid gap-2 rounded-2xl border border-white/10 bg-black/20 p-3 sm:grid-cols-[minmax(8rem,12rem)_1fr_auto] sm:items-center">
+    <div className="grid gap-2 rounded-2xl border border-white/10 bg-black/20 p-3 sm:grid-cols-[minmax(8rem,12rem)_minmax(0,1fr)_auto] sm:items-center">
       <div className="text-sm font-semibold text-white">{name}</div>
       <code className="break-all rounded-lg bg-black/30 px-2 py-1 text-xs text-[var(--muted)]">{probe.path}</code>
       <div className="flex gap-2 text-xs">
@@ -91,14 +144,14 @@ export function RuntimeDiagnosticsPanel() {
   return (
     <main className="min-h-screen bg-[var(--background)] px-4 py-6 text-white sm:px-6 lg:px-8">
       <div className="mx-auto flex max-w-6xl flex-col gap-6">
-        <header className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-2xl shadow-black/30">
+        <header className="rounded-3xl border border-white/10 bg-white/[0.03] p-4 shadow-2xl shadow-black/30 sm:p-6">
+          <div className="mb-4"><ReturnToModuleLink /></div>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.3em] text-cyan-200/80">Runtime</p>
-              <h1 className="mt-2 text-3xl font-bold tracking-tight">Runtime diagnostics</h1>
+              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Runtime diagnostics</h1>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-[var(--muted)]">Modes, paths, services and warnings. Secrets and device identifiers stay redacted.</p>
             </div>
-            <button type="button" className={CLS_BTN_GHOST} onClick={() => void loadDiagnostics()}>
+            <button type="button" className={cx(CLS_BTN_GHOST, "min-h-11 self-start lg:self-auto")} onClick={() => void loadDiagnostics()}>
               Refresh diagnostics
             </button>
           </div>
@@ -123,7 +176,7 @@ export function RuntimeDiagnosticsPanel() {
             <section className="grid gap-4 md:grid-cols-3">
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
                 <p className="text-xs uppercase tracking-[0.2em] text-[var(--muted)]">App</p>
-                <p className="mt-2 text-2xl font-bold">{state.data.app.name}</p>
+                <p className="mt-2 break-words text-2xl font-bold">{state.data.app.name}</p>
                 <p className="text-sm text-[var(--muted)]">v{state.data.app.version}</p>
               </div>
               <div className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">

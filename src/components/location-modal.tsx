@@ -1,7 +1,7 @@
 "use client";
 
 import type { Layer, Map as LeafletMap } from "leaflet";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   buildBasemapSources,
@@ -12,11 +12,9 @@ import { CLS_BTN_GHOST, CLS_BTN_PRIMARY, CLS_INPUT, Spinner, cx } from "@/compon
 import { apiFetch } from "@/lib/api-client";
 import {
   buildCatalogCentroid,
-  buildCatalogScopeCaption,
   buildCatalogScopeLabel,
-  buildGpsdFallbackLabel,
   buildSourceModeLabel,
-  createEmptyStoredAppLocation,
+  createEmptyCatalogScope,
 } from "@/lib/location";
 import type {
   AppLocationGpsdFallbackMode,
@@ -69,12 +67,20 @@ function formatCount(value: number): string {
 }
 
 function formatCoordinate(value: number | null): string {
-  return value === null ? "" : value.toFixed(6);
+  return value === null ? "" : String(value);
 }
 
-function parseCoordinate(value: string): number | null {
-  const parsed = Number.parseFloat(value);
-  return Number.isFinite(parsed) ? parsed : null;
+function parseCoordinate(value: string, limit: number): number | null {
+  const normalized = value.trim().replace(",", ".");
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(normalized)) return null;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) && Math.abs(parsed) <= limit ? parsed : null;
+}
+
+function pointFromFields(latitude: string, longitude: string): GeoPoint | null {
+  const lat = parseCoordinate(latitude, 90);
+  const lon = parseCoordinate(longitude, 180);
+  return lat === null || lon === null ? null : { latitude: lat, longitude: lon };
 }
 
 function gpsPreviewPoint(gpsd: GpsdSnapshot | null): GeoPoint | null {
@@ -126,131 +132,22 @@ function buildPreviewPoint(
     return gpsPreviewPoint(gpsd) ?? fallbackPoint;
   }
 
-  return buildCatalogCentroid(draft.catalogScope) ?? draft.mapPin;
-}
-
-function buildPreviewStatus(draft: StoredAppLocation, gpsd: GpsdSnapshot | null): string {
-  if (draft.sourceMode === "gpsd") {
-    if (gpsPreviewPoint(gpsd)) {
-      return gpsd?.message ?? "Using live GPSD fix.";
-    }
-
-    if (draft.gpsdFallbackMode === "map") {
-      return draft.mapPin
-        ? "GPSD has no fix right now, so the map pin fallback will be used."
-        : "GPSD has no fix right now, and the map pin fallback is not configured.";
-    }
-
-    if (draft.gpsdFallbackMode === "catalog") {
-      return buildCatalogCentroid(draft.catalogScope)
-        ? "GPSD has no fix right now, so the catalog centroid fallback will be used."
-        : "GPSD has no fix right now, and the catalog fallback is not configured yet.";
-    }
-
-    return "GPSD has no fix right now, and no fallback position will be used.";
-  }
-
-  if (draft.sourceMode === "map") {
-    return draft.mapPin
-      ? "Exact operating point selected."
-      : "Click the map or type coordinates to place the operating point.";
-  }
-
-  const centroid = buildCatalogCentroid(draft.catalogScope);
-  return centroid
-    ? "Using the selected catalog centroid."
-    : "Choose a country or city to define the catalog scope.";
+  return buildCatalogCentroid(draft.catalogScope);
 }
 
 function buildGpsdHeadline(gpsd: GpsdSnapshot | null): string {
-  if (!gpsd) {
-    return "Waiting for GPSD status...";
-  }
-
-  if (!gpsd.available) {
-    return "GPSD unavailable";
-  }
-
-  if (gpsd.activeDevices === 0) {
-    return "GPSD daemon running, waiting for a receiver";
-  }
-
-  if (gpsd.fixState === "no-fix") {
-    return "Receiver detected, waiting for a satellite fix";
-  }
-
-  return gpsd.fixState === "3d" ? "Live 3D fix available" : "Live 2D fix available";
-}
-
-function buildGpsdHint(gpsd: GpsdSnapshot | null): string {
-  if (!gpsd) {
-    return "The app will poll the local GPSD daemon and switch to live coordinates as soon as a fix is usable.";
-  }
-
-  if (!gpsd.available) {
-    return "Check that gpsd is running on the local machine and that the configured host and port are correct.";
-  }
-
-  if (gpsd.activeDevices === 0) {
-    return "No receiver is active yet. Check the USB device, gpsd startup arguments, and serial permissions.";
-  }
-
-  if (gpsd.fixState === "no-fix") {
-    return "The receiver is visible, but it still needs sky view and a little time to acquire satellites.";
-  }
-
-  return "Live GPS coordinates are ready to be used as the exact operating position.";
-}
-
-function buildGpsdFallbackHint(
-  fallbackMode: AppLocationGpsdFallbackMode,
-): string {
-  switch (fallbackMode) {
-    case "none":
-      return "Do not expose any exact position until GPSD has a valid fix.";
-    case "map":
-      return "Use a hardcoded map pin whenever GPSD has no usable fix.";
-    default:
-      return "Use the selected catalog centroid whenever GPSD has no usable fix.";
-  }
-}
-
-function buildGpsdFixLabel(gpsd: GpsdSnapshot | null): string {
-  if (!gpsd) {
-    return "checking";
-  }
-
-  if (!gpsd.available) {
-    return "daemon unavailable";
-  }
-
-  if (gpsd.activeDevices === 0) {
-    return "waiting for receiver";
-  }
-
-  if (gpsd.fixState === "no-fix") {
-    return "waiting for fix";
-  }
-
-  return gpsd.fixState === "3d" ? "3D fix" : "2D fix";
-}
-
-function buildGpsdReceiverLabel(gpsd: GpsdSnapshot | null): string {
-  if (!gpsd) {
-    return "—";
-  }
-
-  if (gpsd.activeDevices === 0) {
-    return "none active";
-  }
-
-  return gpsd.device ?? "active";
+  if (!gpsd) return "Checking GPSD…";
+  if (!gpsd.available) return "GPSD unavailable";
+  if (gpsd.activeDevices === 0) return "Waiting for a receiver";
+  if (!gpsPreviewPoint(gpsd)) return "Waiting for a satellite fix";
+  return gpsd.fixState === "3d" ? "Live 3D fix" : "Live 2D fix";
 }
 
 function LocationMap({
   maps,
   mode,
   point,
+  liveFix,
   readOnly,
   onPick,
   onError,
@@ -258,6 +155,7 @@ function LocationMap({
   maps: OfflineMapSummary | null;
   mode: AppLocationSourceMode;
   point: GeoPoint | null;
+  liveFix: GeoPoint | null;
   readOnly?: boolean;
   onPick: (point: GeoPoint) => void;
   onError: (message: string) => void;
@@ -269,6 +167,9 @@ function LocationMap({
   const readOnlyRef = useRef(Boolean(readOnly));
   const [mapReadyVersion, setMapReadyVersion] = useState(0);
   const markerRef = useRef<Layer | null>(null);
+  const liveLatitude = liveFix?.latitude;
+  const liveLongitude = liveFix?.longitude;
+  const centerPoint = point ?? liveFix;
   const basemapLayerRef = useRef<Layer[]>([]);
   const basemapSignatureRef = useRef("");
   const lastPointSignatureRef = useRef("");
@@ -304,6 +205,7 @@ function LocationMap({
         attributionControl: false,
         preferCanvas: true,
         inertia: true,
+        scrollWheelZoom: false,
         zoomSnap: 0.25,
         zoomDelta: 0.5,
       });
@@ -314,10 +216,8 @@ function LocationMap({
           return;
         }
 
-        onPickRef.current({
-          latitude: event.latlng.lat,
-          longitude: event.latlng.lng,
-        });
+        const point = event.latlng.wrap();
+        onPickRef.current({ latitude: point.lat, longitude: point.lng });
       });
       mapRef.current = map;
       setMapReadyVersion((current) => current + 1);
@@ -410,14 +310,30 @@ function LocationMap({
     const marker = leaflet.circleMarker([point.latitude, point.longitude], {
       radius: 8,
       weight: 2,
-      color: mode === "gpsd" ? "#6ee7b7" : mode === "map" ? "#fbbf24" : "#57d7ff",
-      fillColor: mode === "gpsd" ? "#34d399" : mode === "map" ? "#f59e0b" : "#57d7ff",
+      color: mode === "catalog" ? "#57d7ff" : mode === "gpsd" && readOnly ? "#6ee7b7" : "#fbbf24",
       fillOpacity: 0.75,
     });
     marker.addTo(map);
     markerRef.current = marker;
+  }, [mapReadyVersion, mode, point, readOnly]);
 
-    const pointSignature = `${point.latitude.toFixed(6)},${point.longitude.toFixed(6)}`;
+  useEffect(() => {
+    const leaflet = leafletRef.current;
+    const map = mapRef.current;
+    if (!leaflet || !map || liveLatitude == null || liveLongitude == null) return;
+
+    const marker = leaflet.circleMarker([liveLatitude, liveLongitude], {
+      radius: 5, weight: 2, color: "#6ee7b7", fillOpacity: 0.8,
+    }).bindTooltip("Live GPSD position").addTo(map);
+    return () => { marker.remove(); };
+  }, [liveLatitude, liveLongitude, mapReadyVersion]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !centerPoint) return;
+
+    const location: [number, number] = [centerPoint.latitude, centerPoint.longitude];
+    const pointSignature = location.map((coordinate) => coordinate.toFixed(6)).join(",");
     if (lastPointSignatureRef.current === pointSignature) {
       return;
     }
@@ -426,20 +342,20 @@ function LocationMap({
     lastEmptyViewportSignatureRef.current = "";
 
     if (!hasCenteredRef.current) {
-      map.setView([point.latitude, point.longitude], DEFAULT_POINT_ZOOM, { animate: false });
+      map.setView(location, DEFAULT_POINT_ZOOM, { animate: false });
       hasCenteredRef.current = true;
       return;
     }
 
-    if (map.getBounds().pad(-0.2).contains([point.latitude, point.longitude])) {
+    if (map.getBounds().pad(-0.2).contains(location)) {
       return;
     }
 
-    map.panTo([point.latitude, point.longitude], { animate: false });
-  }, [mapReadyVersion, mode, point]);
+    map.panTo(location, { animate: false });
+  }, [mapReadyVersion, centerPoint]);
 
   useEffect(() => {
-    if (point) {
+    if (centerPoint) {
       lastEmptyViewportSignatureRef.current = "";
       return;
     }
@@ -469,12 +385,12 @@ function LocationMap({
     }
 
     map.setView(DEFAULT_CENTER, DEFAULT_ZOOM, { animate: false });
-  }, [mapReadyVersion, maps?.bounds, point]);
+  }, [mapReadyVersion, maps?.bounds, centerPoint]);
 
   return (
     <div
       className={cx(
-        "ais-map ais-map--blue-dark h-80 overflow-hidden rounded-xl border border-white/10 bg-black/30",
+        "ais-map ais-map--blue-dark h-[clamp(10rem,42dvh,20rem)] overflow-hidden rounded-xl border border-white/10 bg-black/30",
         !readOnly && "cursor-crosshair",
       )}
       ref={hostRef}
@@ -497,6 +413,14 @@ export function LocationModal({
   onSkip,
 }: LocationModalProps) {
   const [draft, setDraft] = useState<StoredAppLocation>(value);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [coordinates, setCoordinates] = useState(() => ({
+    latitude: formatCoordinate(value.mapPin?.latitude ?? null),
+    longitude: formatCoordinate(value.mapPin?.longitude ?? null),
+  }));
   const [search, setSearch] = useState("");
   const [cityOptions, setCityOptions] = useState<LocationOption[]>([]);
   const [citiesLoading, setCitiesLoading] = useState(false);
@@ -520,8 +444,22 @@ export function LocationModal({
   const gpsdUsesCatalogFallback = draft.sourceMode === "gpsd" && draft.gpsdFallbackMode === "catalog";
   const gpsdUsesMapFallback = draft.sourceMode === "gpsd" && draft.gpsdFallbackMode === "map";
   const mapEditable = draft.sourceMode === "map" || gpsdUsesMapFallback;
-  const previewPoint = buildPreviewPoint(draft, gpsd);
-  const previewStatus = buildPreviewStatus(draft, gpsd);
+  const showCatalog = draft.sourceMode === "catalog" || gpsdUsesCatalogFallback;
+  // Older callers derive requireChoice from configured, even when a location is persisted.
+  const firstRun = requireChoice && !value.configured && !value.mapPin
+    && !Object.values(value.catalogScope).some((entry) => entry !== null)
+    && value.sourceMode === "catalog" && value.gpsdFallbackMode === "catalog";
+  const mapPin = pointFromFields(coordinates.latitude, coordinates.longitude);
+  const gpsFix = gpsPreviewPoint(gpsd);
+  const previewPoint = buildPreviewPoint({ ...draft, mapPin }, gpsd);
+  const centroid = buildCatalogCentroid(draft.catalogScope);
+  const missingChoice = draft.sourceMode === "catalog" && !selectedCountry
+    ? "Choose a country to save."
+    : mapEditable && !mapPin
+      ? "Tap the map or enter both coordinates."
+      : gpsdUsesCatalogFallback && !selectedCountry
+        ? "Choose a fallback country or change fallback."
+        : "";
 
   const countryResults = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -550,18 +488,35 @@ export function LocationModal({
     return cityOptions.filter((city) => city.label.toLowerCase().includes(query));
   }, [cityOptions, search]);
 
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+
+    const opener = document.activeElement;
+    dialog.showModal();
+    titleRef.current?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
+
   useEffect(() => {
-    if (!open) {
-      return;
-    }
+    if (!open) return;
 
     setDraft(value);
+    setCoordinates({
+      latitude: formatCoordinate(value.mapPin?.latitude ?? null),
+      longitude: formatCoordinate(value.mapPin?.longitude ?? null),
+    });
     setSearch("");
     setLoadError("");
   }, [open, value]);
 
   useEffect(() => {
-    if (!open || maps) {
+    if (!open || draft.sourceMode === "catalog" || maps) {
       return;
     }
 
@@ -602,11 +557,13 @@ export function LocationModal({
     return () => {
       cancelled = true;
     };
-  }, [maps, open]);
+  }, [draft.sourceMode, maps, open]);
 
   useEffect(() => {
-    if (!open || !draft.catalogScope.countryId) {
+    const countryId = draft.catalogScope.countryId;
+    if (!open || !showCatalog || !countryId) {
       setCityOptions([]);
+      setCitiesLoading(false);
       return;
     }
 
@@ -616,10 +573,9 @@ export function LocationModal({
       setCitiesLoading(true);
       setLoadError("");
       try {
-        const shard = await onLoadCountry(draft.catalogScope.countryId!);
-        if (!shard || cancelled) {
-          return;
-        }
+        const shard = await onLoadCountry(countryId);
+        if (cancelled) return;
+        if (!shard) throw new Error("Could not load cities for this country.");
 
         const nextCities = shard.cities
           .map((city) => ({
@@ -652,7 +608,7 @@ export function LocationModal({
     return () => {
       cancelled = true;
     };
-  }, [cityReloadNonce, draft.catalogScope.countryId, onLoadCountry, open]);
+  }, [cityReloadNonce, draft.catalogScope.countryId, onLoadCountry, open, showCatalog]);
 
   useEffect(() => {
     if (!open || draft.sourceMode !== "gpsd") {
@@ -664,28 +620,33 @@ export function LocationModal({
     return () => clearInterval(timer);
   }, [draft.sourceMode, onRefreshGpsd, open]);
 
-  function updateCatalogScope(country: CatalogCountrySummary): void {
+  function resetResults() {
+    setCitiesLoading(false);
+    setCityOptions([]);
+    setLoadError("");
+    setSearch("");
+    if (resultsRef.current) resultsRef.current.scrollTop = 0;
+  }
+
+  function updateCatalogScope(country: CatalogCountrySummary, keyboard: boolean): void {
+    if (keyboard) searchRef.current?.focus();
+    resetResults();
     setDraft((current) => ({
       ...current,
       catalogScope: {
+        ...createEmptyCatalogScope(),
         regionId: country.regionId,
         regionName: regionsById.get(country.regionId) ?? null,
         countryId: country.id,
         countryCode: country.code,
         countryName: country.name,
-        cityId: null,
-        cityName: null,
-        latitude: null,
-        longitude: null,
       },
     }));
-    setSearch("");
   }
 
   function selectCity(option: LocationOption | null): void {
     setDraft((current) => ({
       ...current,
-      configured: true,
       catalogScope: {
         ...current.catalogScope,
         cityId: option?.id ?? null,
@@ -696,685 +657,256 @@ export function LocationModal({
     }));
   }
 
-  function updateMapPin(point: GeoPoint | null): void {
-    setDraft((current) => ({
-      ...current,
-      mapPin: point,
-      configured: true,
-    }));
+  function updateMapPin(point: GeoPoint): void {
+    setCoordinates({ latitude: formatCoordinate(point.latitude), longitude: formatCoordinate(point.longitude) });
   }
 
-  function updateCoordinate(axis: "latitude" | "longitude", value: string): void {
-    setDraft((current) => {
-      const next = current.mapPin ?? { latitude: 0, longitude: 0 };
-      const parsed = parseCoordinate(value);
-      return {
-        ...current,
-        mapPin: {
-          ...next,
-          [axis]: parsed ?? next[axis],
-        },
-      };
-    });
-  }
+  if (!open) return null;
 
-  function handleSave(): void {
-    onSave({
-      ...draft,
-      configured: true,
-      updatedAt: new Date().toISOString(),
-    });
-  }
-
-  function handleSkip(): void {
-    onSkip();
-  }
-
-  if (!open) {
-    return null;
-  }
+  const groupLabel = "font-mono text-[11px] uppercase tracking-[0.14em] text-[var(--muted-strong)]";
+  const panel = "min-w-0 rounded-xl border border-white/10 bg-white/[0.03]";
+  const resultRow = "flex min-h-11 w-full items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2 text-left hover:bg-white/[0.04] focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]";
+  const scopeLabel = buildCatalogScopeLabel(draft.catalogScope);
+  const coordinatesLabel = previewPoint
+    ? `${previewPoint.latitude.toFixed(5)}, ${previewPoint.longitude.toFixed(5)}`
+    : null;
+  const saveHint = [
+    draft.sourceMode === "gpsd" ? (gpsFix ? "Live GPSD" : coordinatesLabel ? "GPSD fallback" : "GPSD · No fix") : null,
+    coordinatesLabel,
+    selectedCountry || draft.sourceMode === "catalog" ? scopeLabel : null,
+  ].filter(Boolean).join(" · ");
 
   return (
-    <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/75 px-4 py-6 backdrop-blur-sm">
-      <div
-        aria-labelledby="location-modal-title"
-        aria-modal="true"
-        role="dialog"
-        className="flex h-[min(52rem,calc(100vh-2rem))] w-[min(82rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#080f1c] shadow-[0_32px_80px_rgba(0,0,0,0.6)]"
-        style={{
-          boxShadow: "0 32px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(87,215,255,0.06)",
-        }}
-      >
-        <div className="border-b border-white/[0.06] px-6 py-5">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-[var(--accent)]">
-                Global location
-              </p>
-              <h2 className="mt-2 text-2xl font-semibold text-[var(--foreground)]" id="location-modal-title">
-                Configure operating location
-              </h2>
-              <p className="mt-1.5 max-w-2xl text-sm leading-6 text-[var(--muted)]">
-                Choose a catalog scope for FM and regional modules, then decide whether the exact
-                position should come from the catalog centroid, a precise map pin, or a live GPSD
-                receiver.
-              </p>
-            </div>
+    <dialog
+      aria-labelledby="location-modal-title"
+      aria-modal="true"
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-[#080f1c] text-[var(--foreground)] shadow-2xl backdrop:bg-black/75 backdrop:backdrop-blur-sm sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100%-2rem)]"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!firstRun) onClose();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Tab") return;
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+          "button:not(:disabled), input:not(:disabled), a[href], summary, [tabindex]:not([tabindex='-1'])",
+        )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (!first || !last) return;
+        const active = document.activeElement;
+        if (event.shiftKey ? active === first || !controls.includes(active as HTMLElement) : active === last) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }}
+      ref={dialogRef}
+    >
+      <div className="flex max-h-[inherit] flex-col">
+        <header className="shrink-0 border-b border-white/10 px-3 py-2.5 sm:px-5 sm:py-3">
+          <h2 className="text-lg font-semibold outline-none sm:text-xl" id="location-modal-title" ref={titleRef} tabIndex={-1}>
+            Configure operating location
+          </h2>
+        </header>
 
-            {!requireChoice ? (
-              <button className={CLS_BTN_GHOST} onClick={onClose} type="button">
-                Close
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5">
+          <div aria-label="Position source" className="grid grid-cols-3 gap-2" role="group">
+            {(["catalog", "map", "gpsd"] as const).map((mode) => (
+              <button
+                aria-pressed={draft.sourceMode === mode}
+                className={cx("min-h-11 rounded-lg border px-2 py-1 font-mono text-xs font-semibold transition", buildSourceTone(mode, draft.sourceMode === mode))}
+                key={mode}
+                onClick={() => setDraft((current) => ({ ...current, sourceMode: mode }))}
+                type="button"
+              >
+                {buildSourceModeLabel(mode)}
               </button>
-            ) : null}
+            ))}
           </div>
-        </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="grid gap-4 border-b border-white/[0.06] px-6 py-5 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
-                  Exact position source
-                </p>
-                <div className="mt-3 grid gap-3 md:grid-cols-3">
-                  {(["catalog", "map", "gpsd"] as AppLocationSourceMode[]).map((mode) => (
-                    <button
-                      key={mode}
-                      className={cx(
-                        "rounded-xl border px-4 py-3 text-left transition",
-                        buildSourceTone(mode, draft.sourceMode === mode),
-                      )}
-                      onClick={() => setDraft((current) => ({ ...current, sourceMode: mode }))}
-                      type="button"
-                    >
-                      <p className="font-mono text-[10px] uppercase tracking-[0.18em]">
-                        {buildSourceModeLabel(mode)}
-                      </p>
-                      <p className="mt-2 text-sm leading-5">
-                        {mode === "catalog"
-                          ? "Use the chosen city centroid or country scope."
-                          : mode === "map"
-                            ? "Pin the exact operating point on the map."
-                            : "Track a live fix from the local GPSD daemon."}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] px-4 py-4">
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                  Current summary
-                </p>
-                <p className="mt-2 text-base font-semibold text-[var(--foreground)]">
-                  {draft.configured ? buildCatalogScopeLabel(draft.catalogScope) : "Location not configured yet"}
-                </p>
-                <p className="mt-1 text-sm leading-5 text-[var(--muted)]">
-                  {previewStatus}
-                </p>
-                {previewPoint ? (
-                  <p className="mt-3 font-mono text-[11px] text-[var(--muted-strong)]">
-                    {previewPoint.latitude.toFixed(5)}, {previewPoint.longitude.toFixed(5)}
+          {draft.sourceMode === "gpsd" ? (
+            <section aria-label="GPSD status and fallback" className={cx(panel, "p-3")}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p aria-live="polite" className="text-sm font-semibold">{buildGpsdHeadline(gpsd)}</p>
+                  <p className="break-all font-mono text-[11px] text-[var(--muted)]">
+                    {gpsd?.host ?? "127.0.0.1"}:{gpsd?.port ?? 2947}{gpsd?.device ? ` · ${gpsd.device}` : ""}
                   </p>
+                </div>
+                <button aria-busy={gpsdLoading} className={cx(CLS_BTN_GHOST, "min-h-11")} disabled={gpsdLoading} onClick={() => void onRefreshGpsd()} type="button">
+                  {gpsdLoading ? <Spinner /> : null} Refresh GPSD
+                </button>
+              </div>
+              {gpsdError ? <p role="alert" className="mt-1 break-words text-xs text-rose-200">{gpsdError}</p> : null}
+              <details className="mt-1 text-xs text-[var(--muted-strong)]">
+                <summary className="w-fit cursor-pointer py-2">GPSD details</summary>
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 break-words font-mono">
+                  <dt>Receiver</dt><dd>{gpsd?.device ?? (gpsd?.activeDevices ? "Active" : "—")}</dd>
+                  <dt>Position</dt><dd>{gpsFix ? `${gpsFix.latitude.toFixed(5)}, ${gpsFix.longitude.toFixed(5)}` : "—"}</dd>
+                  <dt>Time</dt><dd>{gpsd?.time ?? "—"}</dd>
+                </dl>
+                {gpsd && !gpsFix ? (
+                  <p className="mt-2">{!gpsd.available ? "Check the local GPSD daemon, host and port." : gpsd.activeDevices === 0 ? "Check the GPS connection and serial permissions." : "Give the receiver a clear view of the sky."}</p>
                 ) : null}
+              </details>
+              <p className={cx(groupLabel, "mt-2")}>Fallback when no fix</p>
+              <div aria-label="GPSD fallback" className="mt-1 grid grid-cols-3 gap-2" role="group">
+                {([
+                  ["none", "No fallback"],
+                  ["catalog", "Catalog centroid"],
+                  ["map", "Map pin"],
+                ] as const satisfies readonly [AppLocationGpsdFallbackMode, string][]).map(([mode, label]) => (
+                  <button
+                    aria-pressed={draft.gpsdFallbackMode === mode}
+                    className={cx("min-h-11 rounded-lg border px-1.5 py-1 font-mono text-xs transition", buildSourceTone("gpsd", draft.gpsdFallbackMode === mode))}
+                    key={mode}
+                    onClick={() => setDraft((current) => ({ ...current, gpsdFallbackMode: mode }))}
+                    type="button"
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
-          </div>
+            </section>
+          ) : null}
 
-          <div
-            className={cx(
-              "grid min-h-0 flex-1 gap-4 overflow-hidden px-6 py-5",
-              draft.sourceMode === "catalog"
-                ? "lg:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]"
-                : "lg:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]",
-            )}
-          >
-            {draft.sourceMode === "catalog" ? (
-              <div className="min-h-0 overflow-hidden rounded-xl border border-white/10 bg-black/10">
-                <div className="border-b border-white/[0.06] px-5 py-4">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
-                    Catalog scope
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                    {buildCatalogScopeCaption(draft.catalogScope)}
-                  </p>
-                  <input
-                    aria-label={selectedCountry ? "Search city" : "Search catalog scope"}
-                    autoFocus
-                    className={cx(CLS_INPUT, "mt-3")}
-                    placeholder={selectedCountry ? "Search city..." : "Country, code, or region..."}
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </div>
-
-                <div className="min-h-0 h-full overflow-y-auto">
-                  {!selectedCountry ? (
-                    countryResults.length === 0 ? (
-                      <p className="px-5 py-4 text-sm text-[var(--muted)]">
-                        No countries match your search.
-                      </p>
-                    ) : (
-                      countryResults.map((country) => (
-                        <button
-                          key={country.id}
-                          className="flex w-full items-center justify-between border-b border-white/[0.04] px-5 py-3 text-left transition hover:bg-white/[0.04]"
-                          onClick={() => updateCatalogScope(country)}
-                          type="button"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-medium text-[var(--foreground)]">
-                              {country.name}
-                            </p>
-                            <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                              {country.code} · {regionsById.get(country.regionId) ?? "Other"}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className="font-mono text-[10px] text-[var(--foreground)]">
-                              {formatCount(country.stationCount)} presets
-                            </p>
-                            <p className="font-mono text-[10px] text-[var(--muted)]">
-                              {formatCount(country.cityCount)} cities
-                            </p>
-                          </div>
-                        </button>
-                      ))
-                    )
-                  ) : loadError ? (
-                    <div className="space-y-3 px-5 py-4">
-                      <p className="text-sm text-rose-200">{loadError}</p>
-                      <button
-                        className={cx(CLS_BTN_GHOST, "w-full justify-center")}
-                        onClick={() => setCityReloadNonce((current) => current + 1)}
-                        type="button"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  ) : citiesLoading ? (
-                    <div className="flex flex-col items-center gap-3 px-5 py-8 text-center">
-                      <Spinner />
-                      <p className="text-sm text-[var(--muted)]">
-                        Loading cities for {selectedCountry.name}...
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="border-b border-white/[0.04] px-5 py-3">
-                        <button
-                          className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--accent)]"
-                          onClick={() => {
-                            setDraft((current) => ({
-                              ...current,
-                              catalogScope: createEmptyStoredAppLocation().catalogScope,
-                            }));
-                            setCityOptions([]);
-                            setSearch("");
-                          }}
-                          type="button"
-                        >
-                          ← Back to countries
-                        </button>
-                      </div>
-                      <button
-                        className="flex w-full items-center justify-between border-b border-white/[0.04] px-5 py-3 text-left transition hover:bg-white/[0.04]"
-                        onClick={() => selectCity(null)}
-                        type="button"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-[var(--foreground)]">
-                            All cities
-                          </p>
-                          <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                            {selectedCountry.name}
-                          </p>
-                        </div>
-                        <p className="font-mono text-[10px] text-[var(--muted)]">
-                          {formatCount(selectedCountry.stationCount)} presets
-                        </p>
-                      </button>
-                      {cityResults.length === 0 ? (
-                        <p className="px-5 py-4 text-sm text-[var(--muted)]">
-                          No cities match your search.
-                        </p>
-                      ) : (
-                        cityResults.map((city) => {
-                          const isActive = draft.catalogScope.cityId === city.id;
-                          return (
-                            <button
-                              key={city.id}
-                              className={cx(
-                                "flex w-full items-center justify-between border-b border-white/[0.04] px-5 py-3 text-left transition hover:bg-white/[0.04]",
-                                isActive && "bg-[var(--accent)]/8",
-                              )}
-                              onClick={() => selectCity(city)}
-                              type="button"
-                            >
-                              <span className="truncate text-sm font-medium text-[var(--foreground)]">
-                                {city.label}
-                              </span>
-                              <span className="font-mono text-[10px] text-[var(--muted)]">
-                                {formatCount(city.count)}
-                              </span>
-                            </button>
-                          );
-                        })
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="min-h-0 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
-                      Position map
-                    </p>
-                    {mapsLoading ? (
-                      <span className="flex items-center gap-2 font-mono text-[10px] text-[var(--muted)]">
-                        <Spinner />
-                        Loading basemap
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <LocationMap
-                    maps={maps}
-                    mode={draft.sourceMode}
-                    point={previewPoint}
-                    readOnly={!mapEditable}
-                    onError={setMapError}
-                    onPick={updateMapPin}
-                  />
-
-                  <p className="text-xs leading-5 text-[var(--muted)]">
-                    {draft.sourceMode === "map"
-                      ? "Click the map to move the exact operating point."
-                      : gpsdUsesMapFallback
-                        ? "Click the map to place the hardcoded fallback pin used whenever GPSD has no usable fix."
-                        : "The map previews the currently resolved position. Switch to Map pin mode to place an exact point."}
-                  </p>
-
-                  {mapError ? (
-                    <p className="rounded-lg border border-amber-300/20 bg-amber-300/8 px-3 py-2 text-xs text-amber-100">
-                      {mapError}
-                    </p>
+          {showCatalog ? (
+            <section aria-label={gpsdUsesCatalogFallback ? "Fallback catalog scope" : "Catalog scope"} className={panel}>
+              <div className="space-y-1.5 border-b border-white/10 p-3">
+                <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-3">
+                  <p className={groupLabel}>{gpsdUsesCatalogFallback ? "Fallback catalog scope" : "Catalog scope"}</p>
+                  {selectedCountry ? (
+                    <button className="min-h-11 rounded px-1 text-xs text-[var(--accent)] hover:underline" onClick={(event) => {
+                      if (event.detail === 0) searchRef.current?.focus();
+                      resetResults();
+                      setDraft((current) => ({ ...current, catalogScope: createEmptyCatalogScope() }));
+                    }} type="button">← Back to countries</button>
                   ) : null}
+                </div>
+                <input
+                  aria-label={selectedCountry ? (gpsdUsesCatalogFallback ? "Search fallback city" : "Search city") : (gpsdUsesCatalogFallback ? "Search fallback catalog scope" : "Search catalog scope")}
+                  className={cx(CLS_INPUT, "min-h-11 !text-base")}
+                  placeholder={selectedCountry ? `City in ${selectedCountry.name}…` : "Country, code, or region…"}
+                  ref={searchRef}
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    if (resultsRef.current) resultsRef.current.scrollTop = 0;
+                  }}
+                />
               </div>
-            )}
-
-            <div className="min-h-0 space-y-4 overflow-y-auto">
-              {draft.sourceMode !== "catalog" ? (
-                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                    {gpsdUsesCatalogFallback ? "Fallback catalog scope" : "Catalog scope"}
-                  </p>
-                  <p className="mt-2 text-sm font-semibold text-[var(--foreground)]">
-                    {draft.configured ? buildCatalogScopeLabel(draft.catalogScope) : "Not configured yet"}
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                    {gpsdUsesCatalogFallback
-                      ? "Use the panel on the left to choose the country or city centroid that GPSD should fall back to."
-                      : gpsdUsesMapFallback
-                        ? "Use the map on the left to place the fallback pin that GPSD should use whenever it has no fix."
-                        : "Switch back to Catalog mode if you want to change the country or city scope used by FM and regional scan decks."}
-                  </p>
-                </div>
-              ) : (
-                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                    Catalog mode
-                  </p>
-                  <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-                    In Catalog mode the app uses the selected city centroid, or the broader country
-                    scope when no city is selected.
-                  </p>
-                  {buildCatalogCentroid(draft.catalogScope) ? (
-                    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 px-4 py-3">
-                      <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)]">
-                        Current centroid
-                      </p>
-                      <p className="mt-2 font-mono text-sm text-[var(--foreground)]">
-                        {draft.catalogScope.latitude?.toFixed(5)}, {draft.catalogScope.longitude?.toFixed(5)}
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="mt-4 rounded-lg border border-amber-300/20 bg-amber-300/8 px-4 py-3 text-sm text-amber-100">
-                      Pick a city if you want a precise centroid. Country-only scope is still valid for FM and regional scan filters.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {draft.sourceMode === "gpsd" ? (
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                          GPSD live fix
-                        </p>
-                        <p className="mt-1 text-sm leading-5 text-[var(--muted)]">
-                          Uses the local GPSD daemon. Good for moving or temporary operating setups.
-                        </p>
-                      </div>
-                      <button className={CLS_BTN_GHOST} onClick={() => void onRefreshGpsd()} type="button">
-                        Refresh
+              <div className="max-h-[clamp(6.5rem,42dvh,30rem)] overflow-y-auto" ref={resultsRef}>
+                {!selectedCountry ? (
+                  countryResults.length ? countryResults.map((country) => (
+                    <button className={resultRow} key={country.id} onClick={(event) => updateCatalogScope(country, event.detail === 0)} type="button">
+                      <span className="min-w-0">
+                        <span className="block break-words text-sm font-medium">{country.name}</span>
+                        <span className="block font-mono text-[11px] text-[var(--muted)]">{country.code} · {country.regionName}</span>
+                      </span>
+                      <span className="shrink-0 text-right font-mono text-[11px] text-[var(--muted-strong)]">{formatCount(country.stationCount)} presets</span>
+                    </button>
+                  )) : <p className="p-3 text-sm text-[var(--muted)]">No matching countries.</p>
+                ) : (
+                  <>
+                    {!search.trim() ? (
+                      <button aria-pressed={!draft.catalogScope.cityId} className={resultRow} onClick={() => selectCity(null)} type="button">
+                        <span className="text-sm font-medium">All cities · {selectedCountry.name}</span>
+                        <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">{formatCount(selectedCountry.stationCount)} presets</span>
                       </button>
-                    </div>
-                    <div className="mt-4 rounded-lg border border-white/10 bg-black/20 px-3 py-3">
-                      <p className="text-sm font-semibold text-[var(--foreground)]">
-                        {buildGpsdHeadline(gpsd)}
-                      </p>
-                      <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                        {buildGpsdHint(gpsd)}
-                      </p>
-                      {gpsdError ? (
-                        <p className="mt-2 text-xs text-rose-200">{gpsdError}</p>
-                      ) : null}
-                      <div className="mt-3 grid gap-2 font-mono text-[11px] text-[var(--muted-strong)]">
-                        <span>Daemon: {gpsd?.host ?? "127.0.0.1"}:{gpsd?.port ?? 2947}</span>
-                        <span>Fix: {buildGpsdFixLabel(gpsd)}</span>
-                        <span>Receiver: {buildGpsdReceiverLabel(gpsd)}</span>
-                        <span>
-                          Position: {gpsd?.latitude?.toFixed(5) ?? "—"}, {gpsd?.longitude?.toFixed(5) ?? "—"}
-                        </span>
-                        <span>Time: {gpsd?.time ?? "—"}</span>
-                      </div>
-                      <div className="mt-3 min-h-5">
-                        <div
-                          className={cx(
-                            "flex items-center gap-2 text-xs text-[var(--muted)] transition-opacity",
-                            gpsdLoading ? "opacity-100" : "opacity-0",
-                          )}
-                        >
-                          <Spinner />
-                          Refreshing GPSD snapshot...
-                        </div>
-                      </div>
-                    </div>
-                    <div className="mt-4">
-                      <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                        Fallback when no fix
-                      </p>
-                      <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                        {(
-                          [
-                            ["none", "No fallback"],
-                            ["catalog", "Catalog centroid"],
-                            ["map", "Map pin"],
-                          ] as Array<[AppLocationGpsdFallbackMode, string]>
-                        ).map(([mode, label]) => (
-                          <button
-                            key={mode}
-                            className={cx(
-                              "rounded-lg border px-3 py-2 text-left transition",
-                              draft.gpsdFallbackMode === mode
-                                ? "border-emerald-300/30 bg-emerald-300/10 text-emerald-100"
-                                : "border-white/10 bg-black/20 text-[var(--muted-strong)] hover:border-white/18 hover:bg-white/[0.04]",
-                            )}
-                            onClick={() =>
-                              setDraft((current) => ({
-                                ...current,
-                                gpsdFallbackMode: mode,
-                              }))}
-                            type="button"
-                          >
-                            <p className="font-mono text-[10px] uppercase tracking-[0.16em]">
-                              {label}
-                            </p>
-                          </button>
-                        ))}
-                      </div>
-                      <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-                        {buildGpsdFallbackHint(draft.gpsdFallbackMode)}
-                      </p>
-                      <p className="mt-2 font-mono text-[11px] text-[var(--muted-strong)]">
-                        Active policy: {buildGpsdFallbackLabel(draft.gpsdFallbackMode)}
-                      </p>
-                      {draft.gpsdFallbackMode === "catalog" ? (
-                        <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-                          Pick the fallback country or city just below. The main map stays visible with the current GPSD position.
-                        </p>
-                      ) : null}
-                      {draft.gpsdFallbackMode === "map" ? (
-                        <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-                          The main map stays visible, and you can click it to place the fallback pin.
-                        </p>
-                      ) : null}
-                    </div>
-                    {gpsdUsesCatalogFallback ? (
-                      <div className="mt-4 rounded-lg border border-white/10 bg-black/20">
-                        <div className="border-b border-white/[0.06] px-3 py-3">
-                          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)]">
-                            Fallback catalog scope
-                          </p>
-                          <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-                            Choose the country or city centroid that should be used whenever GPSD has no fix.
-                          </p>
-                          <input
-                            aria-label={selectedCountry ? "Search fallback city" : "Search fallback catalog scope"}
-                            className={cx(CLS_INPUT, "mt-3")}
-                            placeholder={selectedCountry ? "Search city..." : "Country, code, or region..."}
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                          />
-                        </div>
-                        <div className="max-h-72 overflow-y-auto">
-                          {!selectedCountry ? (
-                            countryResults.length === 0 ? (
-                              <p className="px-3 py-3 text-sm text-[var(--muted)]">
-                                No countries match your search.
-                              </p>
-                            ) : (
-                              countryResults.map((country) => (
-                                <button
-                                  key={country.id}
-                                  className="flex w-full items-center justify-between border-b border-white/[0.04] px-3 py-3 text-left transition hover:bg-white/[0.04]"
-                                  onClick={() => updateCatalogScope(country)}
-                                  type="button"
-                                >
-                                  <div className="min-w-0">
-                                    <p className="truncate text-sm font-medium text-[var(--foreground)]">
-                                      {country.name}
-                                    </p>
-                                    <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)]">
-                                      {country.code} · {regionsById.get(country.regionId) ?? "Other"}
-                                    </p>
-                                  </div>
-                                  <div className="text-right">
-                                    <p className="font-mono text-[10px] text-[var(--foreground)]">
-                                      {formatCount(country.stationCount)} presets
-                                    </p>
-                                    <p className="font-mono text-[10px] text-[var(--muted)]">
-                                      {formatCount(country.cityCount)} cities
-                                    </p>
-                                  </div>
-                                </button>
-                              ))
-                            )
-                          ) : loadError ? (
-                            <div className="space-y-3 px-3 py-3">
-                              <p className="text-sm text-rose-200">{loadError}</p>
-                              <button
-                                className={cx(CLS_BTN_GHOST, "w-full justify-center")}
-                                onClick={() => setCityReloadNonce((current) => current + 1)}
-                                type="button"
-                              >
-                                Retry
-                              </button>
-                            </div>
-                          ) : citiesLoading ? (
-                            <div className="flex flex-col items-center gap-3 px-3 py-6 text-center">
-                              <Spinner />
-                              <p className="text-sm text-[var(--muted)]">
-                                Loading cities for {selectedCountry.name}...
-                              </p>
-                            </div>
-                          ) : (
-                            <>
-                              <div className="border-b border-white/[0.04] px-3 py-3">
-                                <button
-                                  className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--accent)]"
-                                  onClick={() => {
-                                    setDraft((current) => ({
-                                      ...current,
-                                      catalogScope: createEmptyStoredAppLocation().catalogScope,
-                                    }));
-                                    setCityOptions([]);
-                                    setSearch("");
-                                  }}
-                                  type="button"
-                                >
-                                  ← Back to countries
-                                </button>
-                              </div>
-                              <button
-                                className="flex w-full items-center justify-between border-b border-white/[0.04] px-3 py-3 text-left transition hover:bg-white/[0.04]"
-                                onClick={() => selectCity(null)}
-                                type="button"
-                              >
-                                <div className="min-w-0">
-                                  <p className="truncate text-sm font-medium text-[var(--foreground)]">
-                                    All cities
-                                  </p>
-                                  <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--muted)]">
-                                    {selectedCountry.name}
-                                  </p>
-                                </div>
-                                <p className="font-mono text-[10px] text-[var(--muted)]">
-                                  {formatCount(selectedCountry.stationCount)} presets
-                                </p>
-                              </button>
-                              {cityResults.length === 0 ? (
-                                <p className="px-3 py-3 text-sm text-[var(--muted)]">
-                                  No cities match your search.
-                                </p>
-                              ) : (
-                                cityResults.map((city) => {
-                                  const isActive = draft.catalogScope.cityId === city.id;
-                                  return (
-                                    <button
-                                      key={city.id}
-                                      className={cx(
-                                        "flex w-full items-center justify-between border-b border-white/[0.04] px-3 py-3 text-left transition hover:bg-white/[0.04]",
-                                        isActive && "bg-[var(--accent)]/8",
-                                      )}
-                                      onClick={() => selectCity(city)}
-                                      type="button"
-                                    >
-                                      <span className="truncate text-sm font-medium text-[var(--foreground)]">
-                                        {city.label}
-                                      </span>
-                                      <span className="font-mono text-[10px] text-[var(--muted)]">
-                                        {formatCount(city.count)}
-                                      </span>
-                                    </button>
-                                  );
-                                })
-                              )}
-                            </>
-                          )}
-                        </div>
-                      </div>
                     ) : null}
-                  </div>
-                ) : null}
-
-                {draft.sourceMode === "map" || gpsdUsesMapFallback ? (
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                      {draft.sourceMode === "map" ? "Exact coordinates" : "Fallback map pin"}
-                    </p>
-                    <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-                      {draft.sourceMode === "map"
-                        ? "Use a hardcoded operating point instead of the catalog centroid."
-                        : "These coordinates are only used when GPSD has no usable fix and the fallback policy is set to Map pin."}
-                    </p>
-                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      <label className="space-y-1.5">
-                        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                          Latitude
-                        </span>
-                        <input
-                          className={CLS_INPUT}
-                          placeholder="43.2630"
-                          value={formatCoordinate(draft.mapPin?.latitude ?? null)}
-                          onChange={(event) => updateCoordinate("latitude", event.target.value)}
-                        />
-                      </label>
-                      <label className="space-y-1.5">
-                        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                          Longitude
-                        </span>
-                        <input
-                          className={CLS_INPUT}
-                          placeholder="-2.9350"
-                          value={formatCoordinate(draft.mapPin?.longitude ?? null)}
-                          onChange={(event) => updateCoordinate("longitude", event.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {draft.sourceMode !== "map" ? (
-                        <button
-                          className={CLS_BTN_GHOST}
-                          onClick={() => updateMapPin(buildCatalogCentroid(draft.catalogScope))}
-                          type="button"
-                        >
-                          Use city centroid
-                        </button>
-                      ) : null}
+                    {loadError ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+                        <p role="alert" className="text-sm text-rose-200">{loadError}</p>
+                        <button className={cx(CLS_BTN_GHOST, "min-h-11")} onClick={() => setCityReloadNonce((current) => current + 1)} type="button">Retry</button>
+                      </div>
+                    ) : citiesLoading ? (
+                      <p role="status" className="flex items-center gap-2 p-3 text-sm text-[var(--muted)]"><Spinner /> Loading cities…</p>
+                    ) : cityResults.length ? cityResults.map((city) => (
                       <button
-                        className={CLS_BTN_GHOST}
-                        onClick={() => updateMapPin(gpsPreviewPoint(gpsd))}
+                        aria-pressed={draft.catalogScope.cityId === city.id}
+                        className={cx(resultRow, draft.catalogScope.cityId === city.id && "bg-[var(--accent)]/10")}
+                        key={city.id}
+                        onClick={() => selectCity(city)}
                         type="button"
                       >
-                        Use GPS fix
+                        <span className="min-w-0 break-words text-sm font-medium">{city.label}</span>
+                        <span className="shrink-0 font-mono text-[11px] text-[var(--muted)]">{formatCount(city.count)}</span>
                       </button>
-                    </div>
-                  </div>
-                ) : null}
-
-              {draft.sourceMode === "catalog" ? (
-                  <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">
-                      Catalog centroid
-                    </p>
-                    <p className="mt-2 text-sm leading-5 text-[var(--muted)]">
-                      {draft.catalogScope.cityName
-                        ? "FM, Maritime Smart Local, AIS and ADS-B will use the selected city's centroid unless you switch to a map pin or GPSD."
-                        : "Choose a city if you want an exact centroid. Country-only scope still works for FM and Smart Local filtering."}
-                    </p>
-                    {buildCatalogCentroid(draft.catalogScope) ? (
-                      <p className="mt-3 font-mono text-[11px] text-[var(--muted-strong)]">
-                        {draft.catalogScope.latitude?.toFixed(5)}, {draft.catalogScope.longitude?.toFixed(5)}
-                      </p>
-                    ) : null}
-                  </div>
+                    )) : <p className="p-3 text-sm text-[var(--muted)]">No matching cities.</p>}
+                  </>
+                )}
+              </div>
+              {selectedCountry && !centroid ? (
+                <p className="border-t border-white/10 px-3 py-2 text-xs text-[var(--muted)]">Country scope filters regional results. Choose a city for a position.</p>
               ) : null}
-            </div>
-          </div>
+            </section>
+          ) : null}
+
+          {draft.sourceMode !== "catalog" ? (
+            <section aria-label="Position map" className="grid items-start gap-3 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+              {mapEditable ? (
+                <div className={cx(panel, "grid grid-cols-2 gap-2 p-3 md:col-start-2 md:row-start-1")}>
+                  <p className={cx(groupLabel, "col-span-2")}>{gpsdUsesMapFallback ? "Fallback pin" : "Map pin coordinates"}</p>
+                  {(["latitude", "longitude"] as const).map((axis) => (
+                    <label className="min-w-0 space-y-1" key={axis}>
+                      <span className="block text-xs capitalize text-[var(--muted-strong)]">{axis}</span>
+                      <input
+                        aria-invalid={coordinates[axis].trim() !== "" && parseCoordinate(coordinates[axis], axis === "latitude" ? 90 : 180) === null}
+                        className={cx(CLS_INPUT, "min-h-11 !text-base")}
+                        inputMode="decimal"
+                        onChange={(event) => setCoordinates((current) => ({ ...current, [axis]: event.target.value }))}
+                        placeholder={axis === "latitude" ? "−90 to 90" : "−180 to 180"}
+                        value={coordinates[axis]}
+                      />
+                    </label>
+                  ))}
+                  {centroid || gpsFix ? (
+                    <div className="col-span-2 flex flex-wrap gap-2">
+                      {centroid ? <button className={CLS_BTN_GHOST} onClick={() => updateMapPin(centroid)} type="button">Use city centroid</button> : null}
+                      {gpsFix ? <button className={CLS_BTN_GHOST} onClick={() => updateMapPin(gpsFix)} type="button">Use GPS fix</button> : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="min-w-0 space-y-1.5 md:col-start-1 md:row-start-1">
+                <LocationMap
+                  liveFix={gpsdUsesMapFallback ? gpsFix : null}
+                  maps={maps}
+                  mode={draft.sourceMode}
+                  onError={setMapError}
+                  onPick={updateMapPin}
+                  point={mapEditable ? mapPin : previewPoint}
+                  readOnly={!mapEditable}
+                />
+                {mapsLoading || mapError ? <p className="break-words text-xs text-[var(--muted)]">{mapsLoading ? "Loading basemap…" : mapError}</p> : null}
+              </div>
+            </section>
+          ) : null}
         </div>
 
-        <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-6 py-4">
-          <div className="text-xs text-[var(--muted)]">
-            The catalog scope drives FM and regional scans. The exact position drives maps and precise receiver context.
-          </div>
-
-          <div className="flex items-center gap-3">
-            {!requireChoice ? (
-              <button className={CLS_BTN_GHOST} onClick={onClose} type="button">
-                Cancel
-              </button>
-            ) : null}
-            <button className={CLS_BTN_GHOST} onClick={handleSkip} type="button">
-              Skip for now
-            </button>
-            <button className={CLS_BTN_PRIMARY} onClick={handleSave} type="button">
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 border-t border-white/10 px-3 py-2 sm:px-5">
+          <p aria-live="polite" className="min-w-0 grow basis-28 break-words text-xs text-[var(--muted-strong)]" id="location-save-hint">
+            {missingChoice || saveHint}
+          </p>
+          <div className="flex shrink-0 gap-2">
+            {firstRun ? (
+              <button className={cx(CLS_BTN_GHOST, "min-h-11")} onClick={onSkip} type="button">Skip for now</button>
+            ) : (
+              <button className={cx(CLS_BTN_GHOST, "min-h-11")} onClick={onClose} type="button">Cancel</button>
+            )}
+            <button
+              aria-describedby="location-save-hint"
+              className={cx(CLS_BTN_PRIMARY, "min-h-11")}
+              disabled={Boolean(missingChoice)}
+              onClick={() => {
+                if (!missingChoice) onSave({ ...draft, mapPin: mapPin ?? draft.mapPin, configured: true, updatedAt: new Date().toISOString() });
+              }}
+              type="button"
+            >
               Save location
             </button>
           </div>
-        </div>
+        </footer>
       </div>
-    </div>
+    </dialog>
   );
 }
