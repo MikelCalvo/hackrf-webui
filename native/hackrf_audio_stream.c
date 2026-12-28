@@ -83,6 +83,8 @@ typedef struct {
     // RDS also needs a boundary on ordinary in-place tunes, independently
     // of the PCM mute fence. An odd generation is inside hackrf_set_freq.
     atomic_uint rds_generation;
+    // Only an acknowledged SURVEY may decode RDS during a silent epoch.
+    atomic_uint survey_epoch;
     unsigned int rds_seen, rds_discard;
     bool rds_enabled;
     rds_decoder_t rds;
@@ -1104,7 +1106,8 @@ static int rx_callback(hackrf_transfer* transfer)
             state->rds_discard = state->queue_depth;
         }
         state->rds_enabled = state->report_interval_samples && !(generation & 1U) &&
-                             !(epoch & 1U) && !state->rds_discard;
+                             (!(epoch & 1U) || epoch == atomic_load(&state->survey_epoch)) &&
+                             !state->rds_discard;
         if (state->rds_discard) state->rds_discard--;
         if (epoch != state->callback_epoch) {
             state->callback_epoch = epoch;
@@ -1329,6 +1332,7 @@ int main(int argc, char** argv)
     memset(&state, 0, sizeof(state));
     atomic_init(&state.wfm_epoch, 0);
     atomic_init(&state.rds_generation, 0);
+    atomic_init(&state.survey_epoch, 0);
     atomic_init(&state.stop_requested, false);
     atomic_init(&state.freq_hz, 0);
     state.mode = DEMOD_AM;
@@ -1596,15 +1600,17 @@ int main(int argc, char** argv)
         int  cmd_len = 0;
 
         while (!g_signal_stop && !state.stop_requested && hackrf_is_streaming(state.device) == HACKRF_TRUE) {
-            /* FREQ tunes directly. WFM SEEK stays silent until LISTEN. */
+            /* SEEK and SURVEY are silent until LISTEN. Only SURVEY requests metadata. */
             char ch;
             while (read(STDIN_FILENO, &ch, 1) == 1) {
                 if (ch == '\n' || cmd_len >= (int)sizeof(cmd_buf) - 1) {
                     cmd_buf[cmd_len] = '\0';
                     cmd_len = 0;
                     unsigned long long new_freq_ull = 0;
-                    const bool seek = state.mode == DEMOD_WFM &&
-                        sscanf(cmd_buf, "SEEK %llu", &new_freq_ull) == 1;
+                    const bool survey = state.mode == DEMOD_WFM &&
+                        sscanf(cmd_buf, "SURVEY %llu", &new_freq_ull) == 1;
+                    const bool seek = survey || (state.mode == DEMOD_WFM &&
+                        sscanf(cmd_buf, "SEEK %llu", &new_freq_ull) == 1);
                     if (state.mode == DEMOD_WFM && sscanf(cmd_buf, "LISTEN %llu", &new_freq_ull) == 1) {
                         if (new_freq_ull == state.freq_hz && (atomic_load(&state.wfm_epoch) & 1U)) {
                             atomic_fetch_add(&state.wfm_epoch, 1U);
@@ -1625,6 +1631,9 @@ int main(int argc, char** argv)
                         flockfile(stderr);
                         if (result == HACKRF_SUCCESS) {
                             state.freq_hz = next_freq_hz;
+                            if (state.mode == DEMOD_WFM) {
+                                atomic_store(&state.survey_epoch, survey ? atomic_load(&state.wfm_epoch) : 0U);
+                            }
                             state.tuned_freq_hz = next_tuned_freq_hz;
                             fprintf(stderr, "RETUNED target=%.6f MHz tuned=%.6f MHz\n",
                                     state.freq_hz / 1e6, state.tuned_freq_hz / 1e6);
