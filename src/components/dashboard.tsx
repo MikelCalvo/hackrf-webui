@@ -4,7 +4,12 @@ import { CommandPaletteTrigger, useCommandPaletteScope } from "@/components/comm
 import { DEFAULT_PALETTE_CONTROLS, FM_PRESETS_STORAGE_KEY } from "@/lib/command-palette";
 import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
-import { StationFavoriteButton, useFavoriteFrequencies } from "@/components/station-library";
+import { StationFavoriteButton, useFavoriteFrequencies, useLibraryData } from "@/components/station-library";
+import { FmHybridBadges, FmHybridDetails, FmHybridFilterSelect } from "@/components/fm-hybrid";
+import { useFmHistory } from "@/components/fm-scans";
+import { useCurrentFmRds } from "@/components/fm-rds";
+import { fmSite } from "@/lib/fm-site";
+import { buildFmHybridRows, currentFmDetailRds, filterFmHybridRows, isCurrentFmDetailStation, type FmHybridFilter } from "@/lib/fm-hybrid";
 import { stationFromTune } from "@/lib/station-library";
 
 import { parseFrequencyMhz } from "@/lib/frequency-input";
@@ -487,6 +492,7 @@ function matchesStationSearch(station: FmStation, query: string): boolean {
     station.location.cityName,
     station.location.countryName,
     station.location.regionName,
+    station.location.label,
     station.description,
     ...station.tags,
   ]
@@ -616,7 +622,8 @@ export function Dashboard({
   const reception = useFmReception(activeModule === "fm" ? fmSession : null);
   const fmQuality = reception?.quality ?? null;
   const favorites = useFavoriteFrequencies();
-  const listRef = useRef<HTMLDivElement>(null);
+  const { favorites: savedStations } = useLibraryData();
+  const [listNode, setListNode] = useState<HTMLDivElement | null>(null);
   const navRef = useRef<HTMLElement>(null);
   const cacheRef = useRef<Record<string, LoadedCountryCatalog>>({});
   const pendingLoadsRef = useRef<Map<string, Promise<LoadedCountryCatalog | null>>>(
@@ -658,6 +665,7 @@ export function Dashboard({
   const gpsdRequestInFlightRef = useRef<Promise<GpsdSnapshot | null> | null>(null);
   const fmRequestSeqRef = useRef(0);
   const [query, setQuery] = useState("");
+  const [receptionFilter, setReceptionFilter] = useState<FmHybridFilter>("all");
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [regionFilter, setRegionFilter] = useState("all");
   const [countryFilter, setCountryFilter] = useState("all");
@@ -729,6 +737,9 @@ export function Dashboard({
     () => resolveAppLocation(locationReady ? appLocation : null, gpsd),
     [appLocation, gpsd, locationReady],
   );
+  const site = useMemo(() => fmSite(resolvedLocation), [resolvedLocation]);
+  const { history, historyError } = useFmHistory(isFmModule && locationReady, site, fmSession);
+  const liveRds = useCurrentFmRds(fmSession);
 
   function applyCatalogScopeToFilters(location: StoredAppLocation): void {
     const nextFilters = buildCatalogScopeFilters(location.catalogScope);
@@ -864,7 +875,13 @@ export function Dashboard({
     }).finally(() => void refreshHardware());
   }
 
+  function changeReceptionFilter(nextFilter: FmHybridFilter) {
+    setReceptionFilter(nextFilter);
+    setPendingScrollId(null);
+  }
+
   function resetFilters(): void {
+    setReceptionFilter("all");
     startTransition(() => {
       setQuery("");
       setCityFilter("all");
@@ -952,7 +969,6 @@ export function Dashboard({
       return;
     }
 
-    const listNode = listRef.current;
     if (!listNode) {
       return;
     }
@@ -977,7 +993,7 @@ export function Dashboard({
       resizeObserver?.disconnect();
       window.removeEventListener("resize", syncMetrics);
     };
-  }, [isFmModule]);
+  }, [isFmModule, listNode]);
 
   const regionOptions = useMemo(
     () => (isFmModule ? buildRegionOptions(manifest, customStations) : []),
@@ -1061,9 +1077,24 @@ export function Dashboard({
         return false;
       }
 
-      return matchesStationSearch(station, deferredQuery);
+      return true;
     });
-  }, [activeCity, activeCountry, activeRegion, allStations, deferredQuery, isFmModule]);
+  }, [activeCity, activeCountry, activeRegion, allStations, isFmModule]);
+  const siteScope = resolvedLocation.catalogScope;
+  const matchesReceptionScope = site.key === "local"
+    ? activeRegion === "all" && activeCountry === "all"
+    : (activeRegion === "all" || activeRegion === siteScope.regionId)
+      && (activeCountry === "all" || activeCountry === siteScope.countryId)
+      && (activeCity === "all" || activeCity === siteScope.cityId);
+  // Do not infer that a frequency is absent from a catalog we have not read.
+  const showDiscoveries = matchesReceptionScope && (!siteScope.countryId || !!loadedCountries[siteScope.countryId]);
+  const hybrid = useMemo(() => buildFmHybridRows({
+    site, scope: siteScope, catalog: visible, knownStations, records: history.stations,
+    favorites: savedStations, showDiscoveries,
+  }), [site, siteScope, visible, knownStations, history.stations, savedStations, showDiscoveries]);
+  const rows = useMemo(() => filterFmHybridRows(hybrid, receptionFilter)
+    .filter(({ station }) => matchesStationSearch(station, deferredQuery)), [deferredQuery, hybrid, receptionFilter]);
+  const hybridLookup = useMemo(() => new Map([...hybrid.rows, ...hybrid.favoriteRows].map((row) => [row.station.id, row])), [hybrid]);
 
   const dialStation = isFmModule && fmSession?.state === "active" && !fmSession.seeking
     && fmSession.activeStation?.id.startsWith("dial:") ? fmSession.activeStation : null;
@@ -1083,11 +1114,12 @@ export function Dashboard({
     () =>
       !isFmModule || !fmSession
         ? null
-        : dialId ??
+        : dialId ?? (fmSession.state === "active" && fmSession.activeStation && hybridLookup.has(fmSession.activeStation.id)
+          ? fmSession.activeStation.id : null) ??
       resolvePlayingStationId(visible, hardware?.activeStream ?? null)
       ?? resolvePlayingStationId(allStations, hardware?.activeStream ?? null)
       ?? resolvePlayingStationId(knownStations, hardware?.activeStream ?? null),
-    [allStations, dialId, fmSession, hardware?.activeStream, isFmModule, knownStations, visible],
+    [allStations, dialId, fmSession, hardware?.activeStream, hybridLookup, isFmModule, knownStations, visible],
   );
   const pendingPlayingId = useMemo(
     () =>
@@ -1100,35 +1132,15 @@ export function Dashboard({
     [allStations, fmSession, hardware?.activeStream, isFmModule, knownStations, visible],
   );
 
-  const selected = !isFmModule
-    ? null
-    : (transientStation?.id === selectedId && selectedId.startsWith("dial:") ? transientStation : null) ||
-      visible.find((station) => station.id === selectedId) ||
-      visible[0] ||
-      allStations.find((station) => station.id === selectedId) ||
-      knownStations.find((station) => station.id === selectedId) ||
-      allStations[0] ||
-      null;
-
-  useEffect(() => {
-    if (!isFmModule) {
-      return;
-    }
-
-    if (selectedId && knownStations.some((station) => station.id === selectedId)) {
-      return;
-    }
-
-    const fallback = visible[0] ?? allStations[0] ?? knownStations[0] ?? null;
-    if (fallback) {
-      setSelectedId(fallback.id);
-      return;
-    }
-
-    if (selectedId) {
-      setSelectedId("");
-    }
-  }, [allStations, isFmModule, knownStations, selectedId, visible]);
+  const selected = !isFmModule ? null
+    : hybridLookup.get(selectedId)?.station
+      ?? knownStations.find((station) => station.id === selectedId)
+      ?? rows[0]?.station
+      ?? null;
+  const selectedRow = selected ? hybridLookup.get(selected.id) : undefined;
+  const selectedLiveRds = selected && startingStationId === null ? currentFmDetailRds(selected, site, fmSession, liveRds) : null;
+  const selectedLiveSnr = selected && startingStationId === null && isCurrentFmDetailStation(selected, site, fmSession)
+    ? fmQuality?.snrDb ?? null : null;
 
   useEffect(() => {
     if (!isFmModule) {
@@ -1139,14 +1151,12 @@ export function Dashboard({
       return;
     }
 
-    const listNode = listRef.current;
     if (!listNode) {
       return;
     }
-
     listNode.scrollTo({ top: 0, behavior: "auto" });
     setScrollTop(0);
-  }, [activeCity, activeCountry, activeRegion, deferredQuery, isFmModule, pendingScrollId]);
+  }, [activeCity, activeCountry, activeRegion, deferredQuery, isFmModule, listNode, pendingScrollId, receptionFilter]);
 
   useEffect(() => {
     if (!isFmModule) {
@@ -1157,12 +1167,10 @@ export function Dashboard({
       return;
     }
 
-    const index = visible.findIndex((station) => station.id === pendingScrollId);
+    const index = rows.findIndex(({ station }) => station.id === pendingScrollId);
     if (index < 0) {
       return;
     }
-
-    const listNode = listRef.current;
     if (listNode) {
       listNode.scrollTo({
         top: index * STATION_ROW_HEIGHT,
@@ -1172,30 +1180,25 @@ export function Dashboard({
 
     setSelectedId(pendingScrollId);
     setPendingScrollId(null);
-  }, [isFmModule, pendingScrollId, visible]);
+  }, [isFmModule, listNode, pendingScrollId, rows]);
 
   const windowedRange = useMemo(() => {
-    if (visible.length === 0) {
+    if (rows.length === 0) {
       return { start: 0, end: 0 };
     }
 
     const viewportHeight = listHeight || 640;
-    const start = Math.max(
-      0,
-      Math.floor(scrollTop / STATION_ROW_HEIGHT) - STATION_LIST_OVERSCAN,
-    );
-    const end = Math.min(
-      visible.length,
-      Math.ceil((scrollTop + viewportHeight) / STATION_ROW_HEIGHT) + STATION_LIST_OVERSCAN,
-    );
+    const offset = Math.min(scrollTop, Math.max(0, rows.length * STATION_ROW_HEIGHT - viewportHeight));
+    const start = Math.max(0, Math.floor(offset / STATION_ROW_HEIGHT) - STATION_LIST_OVERSCAN);
+    const end = Math.min(rows.length, Math.ceil((offset + viewportHeight) / STATION_ROW_HEIGHT) + STATION_LIST_OVERSCAN);
 
     return { start, end };
-  }, [listHeight, scrollTop, visible.length]);
+  }, [listHeight, scrollTop, rows.length]);
 
-  const windowedStations = visible.slice(windowedRange.start, windowedRange.end);
+  const windowedStations = rows.slice(windowedRange.start, windowedRange.end);
   const topSpacerHeight = windowedRange.start * STATION_ROW_HEIGHT;
   const bottomSpacerHeight =
-    (visible.length - windowedRange.end) * STATION_ROW_HEIGHT;
+    (rows.length - windowedRange.end) * STATION_ROW_HEIGHT;
 
   useEffect(() => {
     if (!isFmModule) {
@@ -1219,13 +1222,14 @@ export function Dashboard({
       return;
     }
 
-    const station = knownStations.find((candidate) => candidate.id === actualPlayingId);
+    const station = hybridLookup.get(actualPlayingId)?.station ?? knownStations.find((candidate) => candidate.id === actualPlayingId);
     if (!station) {
       return;
     }
 
     startTransition(() => {
       setQuery("");
+      setReceptionFilter(hybridLookup.get(station.id)?.origin === "favorite" ? "favorites" : "all");
       setRegionFilter(station.location.regionId);
       setCountryFilter(station.location.countryId);
       setCityFilter(station.location.cityId);
@@ -1276,7 +1280,8 @@ export function Dashboard({
   }
 
   async function tuneDial(hz: number) {
-    const station = visible.find((s) => Math.round(s.freqMhz * 1e6) === hz);
+    const station = visible.find((s) => Math.round(s.freqMhz * 1e6) === hz)
+      ?? hybrid.rows.find((row) => row.origin === "discovered" && Math.round(row.station.freqMhz * 1e6) === hz)?.station;
     if (station) return startListening(station);
     const frequency = dialText(hz);
     const manual = buildCustomStation({ ...DEFAULT_DRAFT, freqMhz: frequency, name: `FM ${frequency}` });
@@ -1374,7 +1379,7 @@ export function Dashboard({
   }
 
   const hasFilters =
-    query.trim().length > 0 || activeRegion !== "all" || activeCountry !== "all" || activeCity !== "all";
+    receptionFilter !== "all" || query.trim().length > 0 || activeRegion !== "all" || activeCountry !== "all" || activeCity !== "all";
   const telemetry = fmQuality && fmQuality.levelDbfs !== null ? fmSession?.telemetry : null;
   const activeFreqHz = isFmModule && fmSession?.activeStation
     ? Math.round(fmSession.activeStation.freqMhz * 1e6) : null;
@@ -1458,7 +1463,7 @@ export function Dashboard({
   const activeCountryLoading =
     activeCountry !== "all" && !activeCountryData && loadingCountryId === activeCountry;
   const shouldShowSelectCountryState =
-    isFmModule && activeCountry === "all" && customStations.length === 0 && !transientStation;
+    isFmModule && receptionFilter === "all" && rows.length === 0 && activeCountry === "all" && customStations.length === 0 && !transientStation;
   const fmPhase =
     isFmModule && hardware?.activeStream?.demodMode === "wfm"
       ? hardware.activeStream.phase
@@ -1695,7 +1700,7 @@ export function Dashboard({
                 <span className="font-mono text-[10px] uppercase tracking-[0.25em] text-[var(--foreground)]">FM</span>
                 <span className="font-mono text-[10px] text-[var(--muted)]">Broadcast</span>
               </div>
-              <span className="font-mono text-[10px] text-[var(--muted)]">{formatCount(visible.length)}</span>
+              <span className="font-mono text-[10px] text-[var(--muted)]">{formatCount(rows.length)}</span>
             </div>
 
             <div className="flex-1 overflow-y-auto">
@@ -1715,6 +1720,7 @@ export function Dashboard({
                 </div>
 
                 <div className="space-y-2">
+                  <FmHybridFilterSelect value={receptionFilter} onChange={changeReceptionFilter} site={site} unavailable={!!historyError} />
                   <input
                     aria-label="Search loaded stations"
                     className={CLS_INPUT}
@@ -1896,7 +1902,7 @@ export function Dashboard({
                   </p>
                 </div>
               </div>
-            ) : activeCountryLoading ? (
+            ) : activeCountryLoading && rows.length === 0 && receptionFilter !== "favorites" ? (
               <div className="flex flex-1 items-center justify-center p-8 text-center">
                 <div className="space-y-3">
                   <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/[0.03]">
@@ -1907,22 +1913,25 @@ export function Dashboard({
                   </p>
                 </div>
               </div>
-            ) : catalogError && !activeCountryData ? (
+            ) : catalogError && !activeCountryData && rows.length === 0 && (receptionFilter === "all" || receptionFilter === "discovered") ? (
               <div className="flex flex-1 items-center justify-center p-8 text-center">
                 <p className="max-w-md rounded border border-rose-400/20 bg-rose-400/8 p-4 text-sm leading-6 text-rose-200">
                   {catalogError}
                 </p>
               </div>
-            ) : visible.length === 0 ? (
+            ) : rows.length === 0 ? (
               <div className="flex flex-1 items-center justify-center p-8 text-center">
                 <p className="text-sm text-[var(--muted)]">
-                  No stations match the current filters. Try another city or clear the search.
+                  {receptionFilter !== "all" && receptionFilter !== "favorites" && historyError
+                    ? "Reception history unavailable"
+                    : "No stations match the current filters. Try another city or clear the search."}
                 </p>
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto" aria-label="FM stations" ref={listRef}>
+              <div className="flex-1 overflow-y-auto" aria-label="FM stations" ref={setListNode}>
                 <div style={{ height: topSpacerHeight }} />
-                {windowedStations.map((station) => {
+                {windowedStations.map((row) => {
+                  const { station } = row;
                   const isSelected = selected?.id === station.id;
                   const isPlaying = actualPlayingId === station.id;
                   const isPending = transitionStationId === station.id;
@@ -1933,51 +1942,54 @@ export function Dashboard({
                     <div
                       key={station.id}
                       className={cx(
-                        "group flex cursor-pointer items-center gap-3 border-b border-white/[0.045] px-4 transition-colors",
+                        "fm-hybrid-row group flex items-center gap-3 border-b border-white/[0.045] px-4 transition-colors",
                         isSelected
                           ? "border-l-accent bg-[var(--accent)]/7"
                           : "border-l-clear hover:bg-white/[0.025]",
                       )}
                       data-station-id={station.id}
-                      onClick={() => setSelectedId(station.id)}
                       style={{ height: STATION_ROW_HEIGHT }}
                     >
-                      <span
-                        className={cx(
-                          "w-14 shrink-0 font-mono text-base font-bold tabular-nums",
-                          isPlaying
-                            ? "text-[var(--accent)]"
-                            : isSelected
-                              ? "text-[var(--foreground)]"
-                              : "text-[var(--muted-strong)]",
-                        )}
-                      >
-                        {Number(station.freqMhz.toFixed(6))}
-                      </span>
-
-                      <div className="min-w-0 flex-1">
-                        <p
+                      <button type="button" className="flex h-full min-w-0 flex-1 items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+                        aria-label={`Select ${station.name}`} aria-pressed={isSelected} onClick={() => setSelectedId(station.id)}>
+                        <span
                           className={cx(
-                            "truncate text-sm",
-                            isSelected
-                              ? "font-semibold text-[var(--foreground)]"
-                              : "font-medium text-[var(--muted-strong)]",
+                            "w-14 shrink-0 font-mono text-base font-bold tabular-nums",
+                            isPlaying
+                              ? "text-[var(--accent)]"
+                              : isSelected
+                                ? "text-[var(--foreground)]"
+                                : "text-[var(--muted-strong)]",
                           )}
                         >
-                          {station.name}
-                        </p>
-                        <p className="truncate font-mono text-[10px] text-[var(--muted)]">
-                          {station.location.cityName} · {station.location.countryCode}
-                        </p>
-                      </div>
+                          {Number(station.freqMhz.toFixed(6))}
+                        </span>
+
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={cx(
+                              "block truncate text-sm",
+                              isSelected
+                                ? "font-semibold text-[var(--foreground)]"
+                                : "font-medium text-[var(--muted-strong)]",
+                            )}
+                          >
+                            {station.name}
+                          </span>
+                          <span className="block truncate font-mono text-[10px] text-[var(--muted)]">
+                            {station.location.cityName ? `${station.location.cityName} · ${station.location.countryCode}` : station.location.label}
+                          </span>
+                          <FmHybridBadges row={row} />
+                        </span>
+                      </button>
 
                       {isPlaying ? (
-                        <span className="flex shrink-0 items-center gap-1 font-mono text-[9px] uppercase tracking-[0.2em] text-[var(--accent)]">
+                        <span className="fm-hybrid-row-status flex shrink-0 items-center gap-1 font-mono text-[9px] uppercase tracking-[0.2em] text-[var(--accent)]">
                           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--accent)]" />
                           on air
                         </span>
                       ) : isStarting ? (
-                        <span className="flex shrink-0 items-center gap-1 font-mono text-[9px] uppercase tracking-[0.2em] text-amber-200">
+                        <span className="fm-hybrid-row-status flex shrink-0 items-center gap-1 font-mono text-[9px] uppercase tracking-[0.2em] text-amber-200">
                           <Spinner />
                           {isRetuning ? "retuning" : "starting"}
                         </span>
@@ -1986,7 +1998,7 @@ export function Dashboard({
                       <button
                         aria-label={`${isPlaying ? "Stop" : "Listen to"} ${station.name}`}
                         className={cx(
-                          "shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition",
+                          "fm-hybrid-listen inline-flex shrink-0 items-center justify-center rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition",
                           isPlaying
                             ? "border-[var(--accent)]/35 bg-[var(--accent)]/10 text-[var(--accent)]"
                             : isPending
@@ -2012,9 +2024,10 @@ export function Dashboard({
                         {isPending ? <Spinner /> : isPlaying ? <RadioIcon name="stop" /> : <RadioIcon name="play" />}
                       </button>
 
-                      {!station.curated && !station.id.startsWith("dial:") ? (
+                      {customStations.some(({ id }) => id === station.id) ? (
                         <button
-                          className="shrink-0 rounded-full border border-rose-400/20 px-2 py-1 font-mono text-[9px] text-rose-300 opacity-0 transition hover:bg-rose-400/10 group-hover:opacity-100"
+                          aria-label={`Remove preset ${station.name}`}
+                          className="shrink-0 rounded-full border border-rose-400/20 px-2 py-1 font-mono text-[9px] text-rose-300 transition hover:bg-rose-400/10 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 group-hover:opacity-100"
                           onClick={(event) => {
                             event.stopPropagation();
                             removeCustom(station.id);
@@ -2082,7 +2095,9 @@ export function Dashboard({
                           : "border-[var(--highlight)]/25 bg-[var(--highlight)]/8 text-[var(--foreground)]",
                       )}
                     >
-                      {selected.curated ? "curated" : "custom"}
+                      {selectedRow?.origin === "discovered" ? "discovered" : selectedRow?.origin === "favorite" ? "favorite"
+                        : selectedRow?.origin === "manual" ? "manual" : selectedRow?.origin === "preset" ? "custom"
+                        : selected.curated ? "curated" : "catalog"}
                     </span>
                     {selected.tags.map((tag) => (
                       <span
@@ -2095,6 +2110,8 @@ export function Dashboard({
                   </div>
                 </div>
 
+                <FmHybridDetails row={selectedRow} site={site} simulated={history.simulated} unavailable={!!historyError}
+                  current={selectedLiveRds} currentSnr={selectedLiveSnr} />
                 <div className="space-y-5 border-b border-white/8 p-5">
                   <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
                     RF Controls

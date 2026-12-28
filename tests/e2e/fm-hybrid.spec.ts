@@ -135,7 +135,7 @@ test("keeps catalog labels and distinguishes live RDS from per-PI reception hist
   await expect(detailsHistory(page)).not.toContainText("ONAIR");
   await expect(list(page)).not.toContainText("ONAIR");
   await discovered(page).click();
-  await expect(detailsLive(page)).not.toContainText("ONAIR");
+  await expect(detailsLive(page)).toHaveCount(0);
   expect(feed.tunes).toEqual([]);
 });
 
@@ -158,6 +158,27 @@ test("filters, tunes and saves discoveries alongside outside-catalog favorites",
   await expect(list(page)).toContainText("Outside catalog favorite");
   await expect(discovered(page).locator("..")).toContainText("Favorite");
   await expect(list(page).locator("[data-station-id]")).toHaveCount(2);
+});
+
+test("does not present a frequency as a discovery before the local catalog loads", async ({ page, feed }) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  let shardRequested = false;
+  await page.route("**/catalog/countries/spain.json", async (route) => {
+    shardRequested = true;
+    await pending;
+    await route.continue();
+  });
+  try {
+    await page.goto("/fm");
+    await expect.poll(() => shardRequested).toBe(true);
+    await expect.poll(() => feed.reads.includes(site.key)).toBe(true);
+    await filter(page).selectOption("discovered");
+    await expect(page.getByText("Loading Spain catalog shard...", { exact: true })).toBeVisible();
+    await expect(list(page).getByRole("button", { name: "Select FM 88", exact: true })).toHaveCount(0);
+  } finally { release(); }
+  await expect(discovered(page)).toBeVisible();
+  await expect(list(page).getByRole("button", { name: "Select FM 88", exact: true })).toHaveCount(0);
 });
 
 test("reports history unavailable without hiding the catalog or implying no reception", async ({ page, feed }) => {

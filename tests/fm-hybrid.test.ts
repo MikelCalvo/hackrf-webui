@@ -27,7 +27,7 @@ const idTwo = { ...idOne, pi: "F135", names: ["OTHER"], alternativeFrequenciesHz
 const record: FmReceptionRecord = { freqHz: hz, firstAt, lastAt: firstAt + 2000, bestSnrDb: 20.5, identities: [idOne, idTwo] };
 const favorite = (freqHz: number, label: string, sourceId = "saved"): FavoriteStation => ({ module: "fm", freqHz, label, sourceId, bandId: null, channelNumber: null, folderId: null, notes: "", color: "none" });
 
- test("uses exact site and Hz without replacing catalog or custom names with PS", async () => {
+test("uses exact site and Hz without replacing catalog or custom names with PS", async () => {
   const { buildFmHybridRows } = await api();
   const foreign = station("other-city", "Denmark relay", "different-city");
   const neighbor = station("nearby", "Nearby frequency", scope.cityId, hz + 1000);
@@ -57,13 +57,23 @@ test("filters received, RDS, discoveries and favorites without using live data",
   const unknown = { ...record, freqHz: 107_900_000, identities: [] };
   const catalog = [preset, unreceived];
   const otherModule = { ...favorite(105_000_000, "Not FM"), module: "pmr" } as const;
-  const model = buildFmHybridRows({ site, scope, catalog, knownStations: catalog, records: [record, unknown], favorites: [favorite(hz, "Saved name", preset.id), favorite(104_000_000, "Elsewhere"), favorite(unknown.freqHz, "Saved discovery"), otherModule], showDiscoveries: true });
+  const model = buildFmHybridRows({ site, scope, catalog, knownStations: catalog, records: [record, unknown], favorites: [favorite(hz, "Saved name", preset.id), favorite(104_000_000, "Elsewhere"), favorite(unknown.freqHz, "Saved discovery", `discovered:${site.key}:${unknown.freqHz}`), otherModule], showDiscoveries: true });
   const names = (view: Parameters<typeof filterFmHybridRows>[1]) => filterFmHybridRows(model, view).map(({ station }) => station.name);
   assert.deepEqual(names("all"), ["Unheard", "Original program", "FM 107.9"]);
   assert.deepEqual(names("received"), ["Original program", "FM 107.9"]);
   assert.deepEqual(names("rds"), ["Original program"]);
   assert.deepEqual(names("discovered"), ["FM 107.9"]);
+  assert.deepEqual(names("mismatch"), ["Original program"]);
   assert.deepEqual(names("favorites"), ["Original program", "Elsewhere", "FM 107.9"]);
+});
+
+test("keeps independent saved labels at a discovered frequency without assigning their owners", async () => {
+  const { buildFmHybridRows } = await api();
+  const model = buildFmHybridRows({ site, scope, catalog: [], knownStations: [], records: [record],
+    favorites: [favorite(hz, "Old location preset", "discovered:city:elsewhere:88000000")], showDiscoveries: true });
+  assert.equal(model.rows[0].station.name, "FM 88");
+  assert.equal(model.favoriteRows[0].station.name, "Old location preset");
+  assert.equal(model.favoriteRows[0].reception, null);
 });
 
 test("possible mismatch requires different PIs, not changing PS or duplicate identifiers", async () => {
