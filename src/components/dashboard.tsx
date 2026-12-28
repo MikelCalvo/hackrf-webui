@@ -9,7 +9,7 @@ import { FmHybridBadges, FmHybridDetails, FmHybridFilterSelect } from "@/compone
 import { FmScanPanel, useFmHistory } from "@/components/fm-scans";
 import { useCurrentFmRds } from "@/components/fm-rds";
 import { fmSite } from "@/lib/fm-site";
-import { buildFmHybridRows, currentFmDetailRds, filterFmHybridRows, isCurrentFmDetailStation, type FmHybridFilter } from "@/lib/fm-hybrid";
+import { buildFmHybridRows, fmDetailRow, currentFmDetailRds, filterFmHybridRows, isCurrentFmDetailStation, type FmHybridFilter } from "@/lib/fm-hybrid";
 import { stationFromTune } from "@/lib/station-library";
 
 import { parseFrequencyMhz } from "@/lib/frequency-input";
@@ -1141,7 +1141,8 @@ export function Dashboard({
       ?? knownStations.find((station) => station.id === selectedId)
       ?? rows[0]?.station
       ?? null;
-  const selectedRow = selected ? hybridLookup.get(selected.id) : undefined;
+  const selectedRow = selected ? hybridLookup.get(selected.id)
+    ?? fmDetailRow(selected, site, siteScope, history.stations) : undefined;
   const selectedLiveRds = selected && startingStationId === null ? currentFmDetailRds(selected, site, fmSession, liveRds) : null;
   const selectedLiveSnr = selected && startingStationId === null && isCurrentFmDetailStation(selected, site, fmSession)
     ? fmQuality?.snrDb ?? null : null;

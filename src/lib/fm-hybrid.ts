@@ -35,7 +35,7 @@ function originOf(station: FmStation): FmHybridOrigin {
 
 function belongsToSite(station: FmStation, site: FmSite, scope: Scope): boolean {
   const origin = originOf(station);
-  if (origin === "manual") return false;
+  if (origin === "manual") return true;
   if (scope.cityId && (site.key === `city:${scope.cityId}` || site.key.startsWith("grid:"))) {
     if (station.location.cityId === scope.cityId && station.location.countryId === scope.countryId) return true;
     // Browser presets have a generated city ID. Only accept explicit matching
@@ -52,6 +52,14 @@ function frequencyRow(freqHz: number, id: string, name: string, description: str
     location: { regionId: "all", regionName: "", countryId: "all", countryName: "", countryCode: "", cityId: "all", cityName: "", label: locationLabel } };
 }
 
+// A dial frequency has no transmitter location. Its selected detail can be
+// outside the filtered list, but still has observations at the receiver site.
+export function fmDetailRow(station: FmStation, site: FmSite, scope: Scope, records: FmReceptionRecord[]): FmHybridRow {
+  const reception = belongsToSite(station, site, scope)
+    ? records.find((item) => item.freqHz === fmStationHz(station)) ?? null : null;
+  return { station, origin: originOf(station), reception, favorite: false };
+}
+
 export function buildFmHybridRows({ site, scope, catalog, knownStations, records, favorites, showDiscoveries }: {
   site: FmSite;
   scope: Scope;
@@ -66,7 +74,9 @@ export function buildFmHybridRows({ site, scope, catalog, knownStations, records
   const byHz = new Map(records.map((record) => [record.freqHz, record]));
   const knownHz = new Set<number>();
   for (const station of knownStations) {
-    if (belongsToSite(station, site, scope) || originOf(station) === "preset") knownHz.add(fmStationHz(station));
+    if (originOf(station) !== "manual" && (belongsToSite(station, site, scope) || originOf(station) === "preset")) {
+      knownHz.add(fmStationHz(station));
+    }
   }
   for (const station of catalog) {
     if (belongsToSite(station, site, scope) || originOf(station) !== "catalog") knownHz.add(fmStationHz(station));
