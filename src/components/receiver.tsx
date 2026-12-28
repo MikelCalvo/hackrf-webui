@@ -15,8 +15,10 @@ export type SessionListener = (event: RadioSessionEvent) => void;
 type Receiver = {
   session: RadioSessionSnapshot | null;
   offline: boolean;
+  muted: boolean;
+  setMuted: (muted: boolean) => void;
   refresh: () => Promise<void>;
-  start: (request: CreateRadioSessionRequest) => Promise<RadioSessionSnapshot>;
+  start: (request: CreateRadioSessionRequest, options?: { confirmReplacement?: boolean }) => Promise<RadioSessionSnapshot>;
   stop: (id: string) => Promise<void>;
   subscribe: (listener: SessionListener) => () => void;
 };
@@ -54,17 +56,21 @@ function SwitchDialog({ request, finish }: { request: SwitchRequest; finish: (ok
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  const sameModule = request.from === request.to;
+  const target = moduleName(request.to);
   return (
     <dialog ref={ref} aria-labelledby="switch-title" onCancel={() => finish(false)}
       className="m-auto w-[min(26rem,92vw)] rounded-xl border border-white/15 bg-slate-950 p-5 text-slate-100 backdrop:bg-black/70">
       <h2 id="switch-title" className="text-lg font-semibold">Switch receiver?</h2>
       <p className="mt-2 text-sm leading-6 text-slate-300">
-        Starting {moduleName(request.to)} will stop the current {moduleName(request.from)} session on the HackRF.
+        {sameModule
+          ? `Tuning a new ${target} channel will stop the current session on the HackRF.`
+          : `Starting ${target} will stop the current ${moduleName(request.from)} session on the HackRF.`}
       </p>
       <div className="mt-5 flex flex-wrap justify-end gap-3">
         <button type="button" className="rounded border border-white/20 px-4 py-2" onClick={() => finish(false)}>Cancel</button>
         <button type="button" className="rounded border border-cyan-300/40 bg-cyan-400/10 px-4 py-2 text-cyan-100" onClick={() => finish(true)}>
-          Switch to {moduleName(request.to)}
+          {sameModule ? `Retune ${target}` : `Switch to ${target}`}
         </button>
       </div>
     </dialog>
@@ -73,8 +79,7 @@ function SwitchDialog({ request, finish }: { request: SwitchRequest; finish: (ok
 
 /** A single player stays mounted across navigation. Never start a second RF stream to resume audio. */
 function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; listen: boolean }) {
-  const { stop, offline } = useReceiver();
-  const [muted, setMuted] = useState(false);
+  const { stop, offline, muted, setMuted } = useReceiver();
   const [volume, setVolume] = useState(1);
   const [resume, setResume] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -153,6 +158,7 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
 export function ReceiverProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<RadioSessionSnapshot | null>(null);
   const [offline, setOffline] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [localId, setLocalId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState<SwitchRequest | null>(null);
@@ -210,17 +216,18 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
     source.onerror = () => { void refresh().catch(() => undefined); };
     return () => source.close();
   }, [id, refresh]);
-  const start = useCallback(async (request: CreateRadioSessionRequest) => {
+  const start = useCallback(async (request: CreateRadioSessionRequest, options?: { confirmReplacement?: boolean }) => {
     if (starting.current) throw new Error("A receiver change is already pending.");
     starting.current = true;
     setNotice("");
     try {
       const [owner] = await listRadioSessions();
-      if (owner && owner.module !== request.module) {
+      const retuneFm = request.kind === "fm" && owner?.kind === "fm";
+      if (owner && (owner.module !== request.module || (options?.confirmReplacement && !retuneFm))) {
         const accepted = await new Promise<boolean>((resolve) => setPending({ from: owner.module, to: request.module, resolve }));
         if (!accepted) throw new DOMException("", "AbortError");
       }
-      const next = request.kind === "fm" && owner?.kind === "fm"
+      const next = retuneFm
         ? await updateRadioSession(owner.id, { controls: request.controls, station: request.station })
         : await createRadioSession(request, owner?.id ?? "idle");
       generation.current++;
@@ -246,7 +253,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
     }
   }, [refresh]);
   return (
-    <ReceiverContext.Provider value={{ session, offline, refresh, start, stop, subscribe }}>
+    <ReceiverContext.Provider value={{ session, offline, muted, setMuted, refresh, start, stop, subscribe }}>
       {session && <ReceiverBar session={session} listen={session.id === localId} />}
       {notice && (
         <div role="alert" className="flex shrink-0 items-center justify-between gap-2 bg-rose-950 px-4 py-2 text-sm text-rose-100">

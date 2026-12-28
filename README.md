@@ -38,6 +38,8 @@ FM station search accepts a name or frequency, including `88,9` and `88.9 MHz`. 
 
 While listening to FM, use **−10**, **−30** or the timeline to replay recent audio. Pause listening without stopping reception, select **Go live** to catch up or **Clip** to download a WAV. On a phone, tap the rewind icon in the RX bar first. [Buffer length, browser support and clip selection](docs/runtime.md#fm-replay).
 
+Press **Ctrl+K** (⌘K on Mac) or choose the magnifying glass to open the command palette. Search the selected or configured country's FM catalog, browser presets, PMR, Airband and Maritime channels, or saved recordings. Try `99,9` or `Open spectrum`. Use ↑/↓ then Enter to run a command, or Escape to cancel. Searching alone never tunes the receiver.
+
 ## SIGINT workspace
 
 `/sigint` is the analysis layer above the live radio modules. It is designed to let you leave a scanner running, come back later and review what actually happened.

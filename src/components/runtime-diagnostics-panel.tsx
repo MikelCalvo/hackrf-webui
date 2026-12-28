@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CommandPaletteTrigger } from "@/components/command-palette";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { apiFetch } from "@/lib/api-client";
@@ -145,7 +146,7 @@ export function RuntimeDiagnosticsPanel() {
     <main className="min-h-screen bg-[var(--background)] px-4 py-6 text-white sm:px-6 lg:px-8">
       <div className="mx-auto flex max-w-6xl flex-col gap-6">
         <header className="rounded-3xl border border-white/10 bg-white/[0.03] p-4 shadow-2xl shadow-black/30 sm:p-6">
-          <div className="mb-4"><ReturnToModuleLink /></div>
+          <div className="mb-4 flex items-center justify-between gap-3"><ReturnToModuleLink /><CommandPaletteTrigger /></div>
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Runtime diagnostics</h1>

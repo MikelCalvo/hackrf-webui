@@ -1,3 +1,4 @@
+import { CommandPaletteProvider } from "@/components/command-palette";
 import { ReceiverProvider } from "@/components/receiver";
 import type { Metadata } from "next";
 import "leaflet/dist/leaflet.css";
@@ -16,7 +17,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
-        <ReceiverProvider>{children}</ReceiverProvider>
+        <ReceiverProvider><CommandPaletteProvider>{children}</CommandPaletteProvider></ReceiverProvider>
       </body>
     </html>
   );

@@ -1,5 +1,7 @@
 "use client";
 
+import { CommandPaletteTrigger, useCommandPaletteScope } from "@/components/command-palette";
+import { DEFAULT_PALETTE_CONTROLS, FM_PRESETS_STORAGE_KEY } from "@/lib/command-palette";
 import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
 
@@ -67,7 +69,6 @@ import type {
   StoredAppLocation,
 } from "@/lib/types";
 
-const STORAGE_KEY = "hackrf-webui.custom-stations.v1";
 const MOBILE_LABELS: Record<AppModuleId, string> = {
   sigint: "Intel", fm: "FM", pmr: "PMR", airband: "Air", maritime: "Sea", adsb: "ADS-B", ais: "AIS", morse: "CW",
 };
@@ -630,7 +631,7 @@ export function Dashboard({
       return [];
     }
 
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(FM_PRESETS_STORAGE_KEY);
     if (!raw) {
       return [];
     }
@@ -673,7 +674,7 @@ export function Dashboard({
   const [streamError, setStreamError] = useState("");
   const [draft, setDraft] = useState<CustomStationDraft>(DEFAULT_DRAFT);
   const [showAdd, setShowAdd] = useState(false);
-  const [controls, setControls] = useState({ lna: 24, vga: 20, audioGain: 1.0 });
+  const [controls, setControls] = useState(DEFAULT_PALETTE_CONTROLS);
   const [startingStationId, setStartingStationId] = useState<string | null>(null);
   const [loadingCountryId, setLoadingCountryId] = useState<string | null>(null);
   const [listHeight, setListHeight] = useState(0);
@@ -830,7 +831,7 @@ export function Dashboard({
   }, [appLocation.sourceMode, locationModalOpen, locationReady]);
 
   useEffect(() => {
-    if (isFmModule) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(customStations));
+    if (isFmModule) window.localStorage.setItem(FM_PRESETS_STORAGE_KEY, JSON.stringify(customStations));
   }, [customStations, isFmModule]);
 
   const refreshHardware = useCallback(async (): Promise<void> => {
@@ -1067,6 +1068,12 @@ export function Dashboard({
       ? countryFilter
       : "all";
 
+  const paletteScope = useMemo(() => ({
+    country: isFmModule && activeCountry !== "all" ? activeCountry : resolvedLocation.catalogScope.countryId,
+    controls,
+    location: resolvedLocation,
+  }), [isFmModule, activeCountry, resolvedLocation, controls]);
+  useCommandPaletteScope(paletteScope);
   const activeCountrySummary =
     activeCountry === "all" ? null : countriesById.get(activeCountry) ?? null;
   const activeCountryData =
@@ -1586,6 +1593,7 @@ export function Dashboard({
         </Link>
 
         <div className="flex-1" />
+        <CommandPaletteTrigger />
 
         <button
           className={cx(

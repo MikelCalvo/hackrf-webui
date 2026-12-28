@@ -75,7 +75,7 @@ export function ConfirmDialog({
 
   return (
     <div className="fixed inset-0 z-[1400] flex items-center justify-center bg-[rgba(2,6,12,0.72)] px-4 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[rgba(10,16,28,0.96)] shadow-[0_24px_80px_rgba(0,0,0,0.42)]">
+      <div role="alertdialog" aria-modal="true" aria-label={title} className="w-full max-w-md rounded-2xl border border-white/10 bg-[rgba(10,16,28,0.96)] shadow-[0_24px_80px_rgba(0,0,0,0.42)]">
         <div className="border-b border-white/[0.07] px-5 py-4">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-amber-200">Confirm Action</p>
           <h3 className="mt-2 text-xl font-semibold text-[var(--foreground)]">{title}</h3>

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePaletteSpectrumOpen } from "@/components/command-palette";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { cx } from "@/components/module-ui";
@@ -1135,6 +1136,7 @@ export const SpectrumDock = memo(function SpectrumDock({
     setPrefs(nextPrefs);
     setReady(true);
   }, [moduleId]);
+  usePaletteSpectrumOpen(moduleId, () => setPrefs((current) => ({ ...current, open: true })));
 
   useEffect(() => {
     const syncVisibility = () => {

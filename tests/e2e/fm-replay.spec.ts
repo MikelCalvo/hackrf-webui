@@ -192,7 +192,9 @@ test("FM replay rewinds, pauses, saves a clip and returns to live without touchi
   expect(Math.abs(returned.second - returned.liveSecond)).toBeLessThan(1.5);
 
   // Muting silences the speakers but not the buffer.
-  await bar.getByRole("button", { name: "Mute receiver", exact: true }).click();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox", { name: "Search commands" }).fill("mute receiver");
+  await page.getByRole("option", { name: /^Mute receiver/ }).click();
   await page.waitForTimeout(3_000);
   expect((await heard(page)).rms).toBeLessThan(0.001);
   await bar.getByRole("button", { name: "Unmute receiver", exact: true }).click();
