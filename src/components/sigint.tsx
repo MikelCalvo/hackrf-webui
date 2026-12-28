@@ -1270,9 +1270,9 @@ export function SigintModule({ location }: SigintModuleProps) {
           ) : null}
         </div>
       ) : null}
-      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className={cx("relative flex min-h-0 min-w-0 flex-1 overflow-hidden", narrowLayout && "flex-col")}>
       {narrowLayout ? (
-        <div className="absolute inset-x-0 top-0 z-30 flex items-center gap-2 border-b border-white/[0.07] bg-[rgba(5,11,19,0.97)] px-3 py-2">
+        <div className="z-30 flex shrink-0 items-center gap-2 border-b border-white/[0.07] bg-[rgba(5,11,19,0.97)] px-3 py-2">
           <button aria-label="Open filters" className={CLS_BTN_GHOST} onClick={() => setLayout((current) => ({ ...current, filtersCollapsed: false, detailCollapsed: true }))} type="button">
             Filters
           </button>
@@ -1568,7 +1568,7 @@ export function SigintModule({ location }: SigintModuleProps) {
       </aside>
       ) : null}
 
-      <main className={cx("flex min-w-0 flex-1 border-r border-white/8 bg-black/10", narrowLayout && "pt-11")}>
+      <main className="flex min-h-0 min-w-0 flex-1 border-r border-white/8 bg-black/10">
         {tab === "captures" ? (
           <div className="relative flex min-w-0 flex-1 flex-col" data-testid="sigint-capture-queue">
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/[0.07] px-3 py-1.5 sm:px-5">

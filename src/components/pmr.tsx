@@ -1,5 +1,6 @@
 "use client";
 
+import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -312,8 +313,8 @@ export function PmrModule(props: {
     : null;
 
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-white/8 bg-black/10">
+    <RadioWorkspace moduleId="pmr" left={{ label: "Bands", width: 224 }} right={{ label: "Scanner", width: 288 }} modalSuspended={clearDialogOpen}>
+      <RadioWorkspacePanel side="left">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div className="flex items-center gap-2.5">
             <span className="font-mono text-[10px] uppercase tracking-[0.25em] text-[var(--foreground)]">PMR</span>
@@ -349,9 +350,39 @@ export function PmrModule(props: {
         </div>
 
         <RfControlsPanel controls={controls} onControlsChange={onControlsChange} />
-      </aside>
+      </RadioWorkspacePanel>
 
-      <main className="flex flex-1 flex-col overflow-hidden">
+      <RadioWorkspaceMain>
+        <div className="radio-workspace__actions">
+          {scannerState === "idle" ? (
+            <button
+              className={cx("flex-1 justify-center", CLS_BTN_PRIMARY)}
+              disabled={isBusy}
+              onClick={() => void startScan()}
+              type="button"
+            >
+              <RadioIcon name="play" /> Start scan
+            </button>
+          ) : (
+            <button
+              className={cx(
+                "flex-1 inline-flex items-center justify-center gap-1.5 rounded border px-4 py-2 text-sm font-semibold transition",
+                "border-rose-400/25 bg-rose-400/[0.08] text-rose-300 hover:border-rose-400/45",
+              )}
+              disabled={isBusy}
+              onClick={() => void stopManagedSession()}
+              type="button"
+            >
+              {(pendingAction?.type === "stop" || scannerState === "scanning") && (
+                <svg className="h-3 w-3 animate-spin opacity-70" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                  <path className="opacity-75" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" fill="currentColor" />
+                </svg>
+              )}
+              Stop Scanning
+            </button>
+          )}
+        </div>
         <div className="flex shrink-0 items-center justify-between border-b border-white/8 px-4 py-2.5">
           <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
             {band?.name ?? "Channels"}
@@ -450,9 +481,9 @@ export function PmrModule(props: {
           moduleId="pmr"
           viewRangeHz={spectrumViewRange}
         />
-      </main>
+      </RadioWorkspaceMain>
 
-      <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-white/8 bg-black/15">
+      <RadioWorkspacePanel side="right">
         <div className="border-b border-white/8 p-5">
           <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Scanner</p>
 
@@ -656,40 +687,6 @@ export function PmrModule(props: {
         </div>
 
         <div className="border-b border-white/8 px-5 py-4">
-          <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Auto scan</p>
-          <div className="flex gap-2">
-            {scannerState === "idle" ? (
-              <button
-                className={cx("flex-1 justify-center", CLS_BTN_PRIMARY)}
-                disabled={isBusy}
-                onClick={() => void startScan()}
-                type="button"
-              >
-                <RadioIcon name="play" /> Start scan
-              </button>
-            ) : (
-              <button
-                className={cx(
-                  "flex-1 inline-flex items-center justify-center gap-1.5 rounded border px-4 py-2 text-sm font-semibold transition",
-                  "border-rose-400/25 bg-rose-400/[0.08] text-rose-300 hover:border-rose-400/45",
-                )}
-                disabled={isBusy}
-                onClick={() => void stopManagedSession()}
-                type="button"
-              >
-                {(pendingAction?.type === "stop" || scannerState === "scanning") && (
-                  <svg className="h-3 w-3 animate-spin opacity-70" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-                    <path className="opacity-75" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" fill="currentColor" />
-                  </svg>
-                )}
-                Stop Scanning
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="border-b border-white/8 px-5 py-4">
           <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Manual</p>
           {scannerState === "idle" && selectedChannelId ? (
             <button
@@ -774,7 +771,7 @@ export function PmrModule(props: {
             </div>
           )}
         </div>
-      </aside>
+      </RadioWorkspacePanel>
 
       <ConfirmDialog
         busy={clearingActivity}
@@ -790,6 +787,6 @@ export function PmrModule(props: {
         open={clearDialogOpen}
         title="Delete PMR activity log?"
       />
-    </div>
+    </RadioWorkspace>
   );
 }

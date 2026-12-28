@@ -1,5 +1,6 @@
 "use client";
 
+import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
 
 import { parseFrequencyMhz } from "@/lib/frequency-input";
@@ -67,6 +68,9 @@ import type {
 } from "@/lib/types";
 
 const STORAGE_KEY = "hackrf-webui.custom-stations.v1";
+const MOBILE_LABELS: Record<AppModuleId, string> = {
+  sigint: "Intel", fm: "FM", pmr: "PMR", airband: "Air", maritime: "Sea", adsb: "ADS-B", ais: "AIS", morse: "CW",
+};
 const STATION_ROW_HEIGHT = 76;
 const STATION_LIST_OVERSCAN = 10;
 type LocationOption = { id: string; label: string; count: number };
@@ -1625,12 +1629,14 @@ export function Dashboard({
           {APP_MODULES.filter((item) => sidebarSettings.visibleModules.includes(item.id)).map((item) => (
             <Link
               key={item.id}
+              aria-label={item.label}
               aria-current={activeModule === item.id ? "page" : undefined}
               href={item.path}
               title={`${item.label} · ${item.band}`}
             >
               <ModuleIcon id={item.id} />
-              <span>{item.label}</span>
+              <span className="nav-name">{item.label}</span>
+              <span aria-hidden="true" className="nav-short">{MOBILE_LABELS[item.id]}</span>
               {!sidebarSettings.compact && <small>{item.band}</small>}
             </Link>
           ))}
@@ -1638,6 +1644,7 @@ export function Dashboard({
           <Link
             aria-current={activeModule === "settings" ? "page" : undefined}
             className="nav-settings"
+            aria-label="Settings"
             href="/settings"
             title="Settings · persistent receiver preferences"
           >
@@ -1645,7 +1652,8 @@ export function Dashboard({
               <circle cx="8" cy="8" r="2.25" />
               <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06" />
             </svg>
-            <span>Settings</span>
+            <span className="nav-name">Settings</span>
+            <span className="nav-short" aria-hidden="true">Setup</span>
           </Link>
         </nav>
 
@@ -1702,8 +1710,8 @@ export function Dashboard({
         ) : null}
 
         {isFmModule ? (
-        <div className="flex flex-1 overflow-hidden">
-          <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-white/8 bg-black/10">
+        <RadioWorkspace moduleId="fm" left={{ label: "Filters", width: 224 }} right={{ label: "Station details", width: 288 }}>
+          <RadioWorkspacePanel side="left">
             {/* Title */}
             <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
               <div className="flex items-center gap-2.5">
@@ -1890,9 +1898,9 @@ export function Dashboard({
               ) : null}
             </div>
             </div>
-          </aside>
+          </RadioWorkspacePanel>
 
-          <main className="flex flex-1 flex-col overflow-hidden">
+          <RadioWorkspaceMain>
             <div className="flex shrink-0 items-center justify-between border-b border-white/8 px-4 py-2.5">
               <div>
                 <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
@@ -2069,9 +2077,9 @@ export function Dashboard({
               moduleId="fm"
               profile="wfm"
             />
-          </main>
+          </RadioWorkspaceMain>
 
-          <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-white/8 bg-black/15">
+          <RadioWorkspacePanel side="right">
             {selected ? (
               <>
                 <div className="border-b border-white/8 p-5">
@@ -2299,8 +2307,8 @@ export function Dashboard({
                 </p>
               </div>
             )}
-          </aside>
-        </div>
+          </RadioWorkspacePanel>
+        </RadioWorkspace>
         ) : null}
       </div>
     </div>

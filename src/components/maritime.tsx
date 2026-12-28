@@ -1,5 +1,6 @@
 "use client";
 
+import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
 
 import { parseFrequencyMhz } from "@/lib/frequency-input";
@@ -770,8 +771,8 @@ export function MaritimeModule({
   }
 
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <aside className="flex w-56 shrink-0 flex-col overflow-hidden border-r border-white/8 bg-black/10">
+    <RadioWorkspace moduleId="maritime" left={{ label: "Bands", width: 224 }} right={{ label: "Scanner", width: 288 }} modalSuspended={clearDialogOpen}>
+      <RadioWorkspacePanel side="left">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div className="flex items-center gap-2.5">
             <span className="font-mono text-[10px] uppercase tracking-[0.25em] text-[var(--foreground)]">MARITIME</span>
@@ -859,9 +860,31 @@ export function MaritimeModule({
         </div>
 
         <RfControlsPanel controls={controls} onControlsChange={onControlsChange} />
-      </aside>
+      </RadioWorkspacePanel>
 
-      <main className="flex flex-1 flex-col overflow-hidden">
+      <RadioWorkspaceMain>
+        <div className="radio-workspace__actions">
+          {scannerState === "idle" ? (
+            <button
+              className={cx("w-full justify-center", CLS_BTN_PRIMARY)}
+              disabled={isBusy || scanChannels.length === 0}
+              onClick={() => void startScan()}
+              type="button"
+            >
+              <RadioIcon name="play" /> Start Scanning
+            </button>
+          ) : (
+            <button
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded border border-rose-400/25 bg-rose-400/[0.08] px-4 py-2 text-sm font-semibold text-rose-300 transition hover:border-rose-400/45"
+              disabled={isBusy}
+              onClick={() => void stopManagedSession()}
+              type="button"
+            >
+              {(pendingAction?.type === "stop" || scannerState === "scanning") && <Spinner />}
+              Stop Scanning
+            </button>
+          )}
+        </div>
         <div className="flex shrink-0 items-center justify-between border-b border-white/8 px-4 py-2.5">
           <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
             {selectedBand.name}
@@ -989,9 +1012,9 @@ export function MaritimeModule({
           moduleId="maritime"
           viewRangeHz={spectrumViewRange}
         />
-      </main>
+      </RadioWorkspaceMain>
 
-      <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-white/[0.07] bg-black/15">
+      <RadioWorkspacePanel side="right">
         <div className="border-b border-white/[0.07]">
           <div className="border-b border-white/[0.05] px-4 py-2.5">
             <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Scanner</p>
@@ -1126,35 +1149,37 @@ export function MaritimeModule({
               </p>
 
               <div className="flex gap-2">
-                <button
-                  className={cx(
-                    "flex-1 inline-flex items-center justify-center gap-2 rounded border px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40",
-                    scannerState !== "idle" || playingChannelId === selectedChannel.id || startingChannelId === selectedChannel.id
-                      ? "border-rose-400/25 bg-rose-400/[0.08] text-rose-300 hover:border-rose-400/45"
-                      : "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--foreground)] hover:border-[var(--accent)]/70 hover:bg-[var(--accent)]/20",
-                  )}
-                  disabled={startingChannelId !== null && startingChannelId !== selectedChannel.id}
-                  onClick={() => {
-                    if (scannerState !== "idle") {
-                      void stopManagedSession();
-                      return;
-                    }
-                    if (session?.mode === "manual" && playingChannelId === selectedChannel.id) {
-                      void stopManagedSession();
-                      return;
-                    }
-                    void startManualChannel(selectedChannel);
-                  }}
-                  type="button"
-                >
-                  {scannerState !== "idle"
-                    ? "Stop Scanning"
-                    : startingChannelId === selectedChannel.id
-                      ? <><Spinner />Starting…</>
-                      : session?.mode === "manual" && playingChannelId === selectedChannel.id
-                        ? "Stop"
-                        : <><RadioIcon name="play" /> Listen</>}
-                </button>
+                {scannerState === "idle" ? (
+                  <button
+                    className={cx(
+                      "flex-1 inline-flex items-center justify-center gap-2 rounded border px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-40",
+                      scannerState !== "idle" || playingChannelId === selectedChannel.id || startingChannelId === selectedChannel.id
+                        ? "border-rose-400/25 bg-rose-400/[0.08] text-rose-300 hover:border-rose-400/45"
+                        : "border-[var(--accent)]/40 bg-[var(--accent)]/12 text-[var(--foreground)] hover:border-[var(--accent)]/70 hover:bg-[var(--accent)]/20",
+                    )}
+                    disabled={startingChannelId !== null && startingChannelId !== selectedChannel.id}
+                    onClick={() => {
+                      if (scannerState !== "idle") {
+                        void stopManagedSession();
+                        return;
+                      }
+                      if (session?.mode === "manual" && playingChannelId === selectedChannel.id) {
+                        void stopManagedSession();
+                        return;
+                      }
+                      void startManualChannel(selectedChannel);
+                    }}
+                    type="button"
+                  >
+                    {scannerState !== "idle"
+                      ? "Stop Scanning"
+                      : startingChannelId === selectedChannel.id
+                        ? <><Spinner />Starting…</>
+                        : session?.mode === "manual" && playingChannelId === selectedChannel.id
+                          ? "Stop"
+                          : <><RadioIcon name="play" /> Listen</>}
+                  </button>
+                ) : null}
 
                 {channels.find((channel) => channel.id === selectedChannel.id)?.removable ? (
                   <button className={CLS_BTN_GHOST} onClick={() => deleteSavedPreset(selectedChannel)} type="button">
@@ -1369,33 +1394,6 @@ export function MaritimeModule({
           </div>
         </div>
 
-        <div className="border-b border-white/[0.07]">
-          <div className="border-b border-white/[0.05] px-4 py-2.5">
-            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Auto Scan</p>
-          </div>
-          <div className="px-4 py-3">
-            {scannerState === "idle" ? (
-              <button
-                className={cx("w-full justify-center", CLS_BTN_PRIMARY)}
-                disabled={isBusy || scanChannels.length === 0}
-                onClick={() => void startScan()}
-                type="button"
-              >
-                <RadioIcon name="play" /> Start Scanning
-              </button>
-            ) : (
-              <button
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded border border-rose-400/25 bg-rose-400/[0.08] px-4 py-2 text-sm font-semibold text-rose-300 transition hover:border-rose-400/45"
-                disabled={isBusy}
-                onClick={() => void stopManagedSession()}
-                type="button"
-              >
-                {(pendingAction?.type === "stop" || scannerState === "scanning") && <Spinner />}
-                Stop Scanning
-              </button>
-            )}
-          </div>
-        </div>
 
         <div className="border-b border-white/[0.07] px-4 py-3">
           <p className="font-mono text-[9px] leading-5 text-[var(--muted)]">
@@ -1447,7 +1445,7 @@ export function MaritimeModule({
             </div>
           </div>
         ) : null}
-      </aside>
+      </RadioWorkspacePanel>
 
       <ConfirmDialog
         busy={clearingActivity}
@@ -1463,6 +1461,6 @@ export function MaritimeModule({
         open={clearDialogOpen}
         title="Delete MARITIME activity log?"
       />
-    </div>
+    </RadioWorkspace>
   );
 }

@@ -64,7 +64,10 @@ test("MORSE UI consumes the explicit local session contract and exposes decode e
   assert.match(source, /WPM/);
   assert.match(source, /HOLD/);
   assert.match(source, /aria-label=/);
-  assert.match(source, /max-\[899px\]/);
+  assert.match(source, /<RadioWorkspace moduleId="morse"/);
+  assert.match(source, /<RadioWorkspacePanel side="right">/);
+  const layout = await readFile(new URL("../src/components/radio-workspace.tsx", import.meta.url), "utf8");
+  assert.match(layout, /DRAWER_QUERY = "\(width < 900px\)"/);
   assert.doesNotMatch(source, /toast/i);
 });
 

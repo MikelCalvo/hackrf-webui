@@ -1,5 +1,7 @@
 "use client";
 
+import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
+
 import type { Layer, LayerGroup, Map as LeafletMap } from "leaflet";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -198,7 +200,7 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
   const lastSavedCityViewKeyRef = useRef("");
   const [selectedMmsi, setSelectedMmsi] = useState("");
   const [followSelected, setFollowSelected] = useState(false);
-  const [contactsOpen, setContactsOpen] = useState(true);
+  const [detailsOpen, setDetailsOpen] = useState(true);
   const [contactFilters, setContactFilters] = useState<AisContactFilters>({
     query: "", scope: "all", motion: "all", sort: "recent",
   });
@@ -319,6 +321,7 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
 
   const selectVessel = useCallback((mmsi: string, vessel?: AisVesselContact): void => {
     setSelectedMmsi(mmsi);
+    setDetailsOpen(true);
     const nextVessel = vessel ?? contactList.find((entry) => entry.mmsi === mmsi);
     if (nextVessel) {
       const nextCanFollow = liveMmsiSet.has(nextVessel.mmsi);
@@ -349,6 +352,7 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
 
   useEffect(() => {
     let active = true;
+    let sizeObserver: ResizeObserver | undefined;
     const markerRecords = markerRecordsRef.current;
 
     const setup = async () => {
@@ -367,6 +371,7 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
         zoom: DEFAULT_ZOOM,
         zoomControl: false,
         attributionControl: false,
+        trackResize: false,
         preferCanvas: true,
         inertia: true,
         zoomSnap: 0.25,
@@ -382,12 +387,16 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
       });
       mapRef.current = map;
       markerLayerRef.current = leaflet.layerGroup().addTo(map);
+      // Panel resizing changes the map container even when the window stays the same size.
+      sizeObserver = new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true }));
+      sizeObserver.observe(mapHostRef.current);
     };
 
     void setup();
 
     return () => {
       active = false;
+      sizeObserver?.disconnect();
       basemapLayerRef.current.forEach((layer) => layer.remove());
       markerLayerRef.current?.clearLayers();
       markerRecords.clear();
@@ -561,8 +570,8 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
   const runtimeStarting = runtimeState === "starting";
 
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <aside className="flex w-72 shrink-0 flex-col overflow-hidden border-r border-white/8 bg-black/10">
+    <RadioWorkspace moduleId="ais" left={{ label: "Receiver", width: 288 }} right={{ label: "Contacts", width: 320 }}>
+      <RadioWorkspacePanel side="left">
         {/* Title + live status */}
         <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
           <div className="flex items-center gap-2.5">
@@ -595,32 +604,18 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
           {/* Decoder */}
           <div className="border-b border-white/[0.07] px-4 py-3">
             <p className="mb-2 font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">Decoder</p>
+            <p className="mb-1 font-mono text-[10px] text-[var(--muted)]">
+              {runtimeRunning
+                ? "live HackRF decoder"
+                : runtimeStarting
+                  ? "starting decoder"
+                  : snapshot?.maps.available
+                    ? snapshot.maps.kind === "pmtiles" ? "offline dark basemap" : "offline raster layers"
+                    : "live OpenStreetMap"}
+            </p>
             <p className="text-xs leading-5 text-[var(--muted-strong)]">
               {snapshot?.runtime.message ?? "AIS decoder state not loaded yet."}
             </p>
-            <button
-              className={cx(
-                "mt-3 inline-flex items-center gap-1.5 rounded border px-3 py-1 font-mono text-[10px] uppercase tracking-[0.12em] transition",
-                runtimeRunning || runtimeStarting
-                  ? "border-rose-400/25 bg-rose-400/[0.08] text-rose-300 hover:border-rose-400/45"
-                  : "border-emerald-400/25 bg-emerald-400/[0.08] text-emerald-300 hover:border-emerald-400/45",
-              )}
-              disabled={runtimeBusy}
-              onClick={() => void controlRuntime(runtimeRunning || runtimeStarting ? "DELETE" : "POST")}
-              type="button"
-            >
-              {runtimeBusy && (
-                <svg className="h-3 w-3 animate-spin opacity-70" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-                  <path className="opacity-75" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" fill="currentColor" />
-                </svg>
-              )}
-              {runtimeBusy
-                ? "Working\u2026"
-                : runtimeRunning || runtimeStarting
-                  ? "Stop Scanning"
-                  : "Start Scanning"}
-            </button>
           </div>
 
           {/* Signal parameters */}
@@ -708,33 +703,42 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
             <div className="px-4 py-3 text-xs leading-5 text-rose-300">{error}</div>
           ) : null}
         </div>
-      </aside>
+      </RadioWorkspacePanel>
 
-      <main className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between border-b border-white/8 px-4 py-2.5">
+      <RadioWorkspaceMain>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/8 px-4 py-2.5">
           <div>
             <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--foreground)]">Maritime Picture</span>
             <p className="mt-0.5 font-mono text-[10px] text-[var(--muted)]">
               latest contact {formatTimestamp(snapshot?.latestPositionAt ?? null)}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button className="rounded border border-white/10 px-2 py-1.5 font-mono text-[10px] text-[var(--muted-strong)] hover:bg-white/[0.06]" onClick={() => setContactsOpen((open) => !open)} type="button">{contactsOpen ? "Hide contacts" : "Show contacts"}</button>
-            <span className="font-mono text-[10px] text-[var(--muted)]">
-              {runtimeRunning
-                ? "live HackRF decoder"
-                : runtimeStarting
-                  ? "starting decoder"
-                  : snapshot?.maps.available
-                    ? snapshot.maps.kind === "pmtiles"
-                      ? "offline dark basemap"
-                      : "offline raster layers"
-                    : "live OpenStreetMap"}
-            </span>
-          </div>
+          <button
+            className={cx(
+              "radio-workspace__map-start inline-flex items-center gap-1.5 rounded border px-3 py-1 font-mono text-[10px] uppercase tracking-[0.12em] transition",
+              runtimeRunning || runtimeStarting
+                ? "border-rose-400/25 bg-rose-400/[0.08] text-rose-300 hover:border-rose-400/45"
+                : "border-emerald-400/25 bg-emerald-400/[0.08] text-emerald-300 hover:border-emerald-400/45",
+            )}
+            disabled={runtimeBusy}
+            onClick={() => void controlRuntime(runtimeRunning || runtimeStarting ? "DELETE" : "POST")}
+            type="button"
+          >
+            {runtimeBusy && (
+              <svg className="h-3 w-3 animate-spin opacity-70" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                <path className="opacity-75" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" fill="currentColor" />
+              </svg>
+            )}
+            {runtimeBusy
+              ? "Working\u2026"
+              : runtimeRunning || runtimeStarting
+                ? "Stop Scanning"
+                : "Start Scanning"}
+          </button>
         </div>
 
-        <div className="relative isolate flex-1 overflow-hidden">
+        <div className="radio-workspace__map">
           <div
             className={cx(
               "ais-map h-full w-full",
@@ -742,13 +746,15 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
             )}
             ref={mapHostRef}
           />
-          <div className="absolute right-3 top-3 z-[1200] flex gap-2">
+          <div className="radio-workspace__map-controls">
             <button className="rounded border border-white/10 bg-[rgba(4,8,15,0.82)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--muted-strong)] hover:bg-white/[0.1] disabled:opacity-40" disabled={visibleContacts.length === 0} onClick={fitVisibleContacts} type="button">Fit contacts</button>
             {savedCityView ? <button className="rounded border border-white/10 bg-[rgba(4,8,15,0.82)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--muted-strong)] hover:bg-white/[0.1]" onClick={focusHome} type="button">Home</button> : null}
+            {selected ? <button className="rounded border border-white/10 bg-[rgba(4,8,15,0.82)] px-2.5 py-1.5 font-mono text-[10px] text-[var(--muted-strong)] hover:bg-white/[0.1]" aria-expanded={detailsOpen} aria-controls="ais-selected-details" onClick={() => setDetailsOpen((open) => !open)} type="button">{detailsOpen ? "Hide selection details" : "Show selection details"}</button> : null}
           </div>
 
           {selected ? (
             <MapOverlayCard
+              hidden={!detailsOpen}
               badge={(
                 <span className={cx(
                   "mt-0.5 shrink-0 rounded-sm px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em]",
@@ -762,7 +768,7 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
                 </span>
               )}
               eyebrow="Selected Vessel"
-              position="top-left"
+              id="ais-selected-details"
               footer={(
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-[11px] leading-5 text-[var(--muted)]">
@@ -891,9 +897,9 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
           markers={AIS_SPECTRUM_MARKERS}
           profile="ais"
         />
-      </main>
+      </RadioWorkspaceMain>
 
-      {contactsOpen ? <aside className="flex w-80 shrink-0 flex-col overflow-hidden border-l border-white/8 bg-black/15">
+      <RadioWorkspacePanel side="right">
         <div className="border-b border-white/[0.07] px-5 py-3">
           {selected ? (
             <div className="min-w-0">
@@ -960,7 +966,7 @@ export function AisModule({ hardware, location, onRefreshHardware }: AisModulePr
             );
           })}
         </div>
-      </aside> : null}
-    </div>
+      </RadioWorkspacePanel>
+    </RadioWorkspace>
   );
 }
