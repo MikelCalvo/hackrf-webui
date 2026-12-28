@@ -1,4 +1,5 @@
 import type { ActivityLogEntry } from "@/lib/activity-events";
+import type { FmSite, FmScanProgress } from "@/lib/fm-survey";
 import type { FmRds } from "@/lib/fm-rds";
 import type { AudioControls, RadioChannel } from "@/lib/radio";
 import type {
@@ -146,6 +147,9 @@ export type FmSessionSnapshot = {
   pendingStation: RadioSessionFmStation | null;
   streamId: string | null;
   rds?: FmRds | null;
+  site?: FmSite;
+  scan?: FmScanProgress | null;
+  scanMessage?: string;
   telemetry: SignalLevelTelemetry | null;
   spectrum: SpectrumFrame | null;
   audioAvailable: boolean;
@@ -217,6 +221,7 @@ export type CreateMorseSessionRequest = Omit<CreateNarrowbandSessionRequestBase,
 };
 
 export type CreateFmSessionRequest = {
+  site?: FmSite;
   kind: "fm";
   module: "fm";
   controls: AudioControls;
@@ -259,6 +264,8 @@ export type UpdateMorseSessionRequest = UpdateNarrowbandSessionRequest & {
 };
 
 export type UpdateFmSessionRequest = {
+  site?: FmSite;
+  scan?: "start" | "cancel";
   seek?: -1 | 0 | 1;
   controls?: AudioControls;
   station?: RadioSessionFmStation;
