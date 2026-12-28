@@ -125,7 +125,7 @@ async function installFixture(page: Page, baseURL: string) {
       if (method === "GET") {
         if (pathname === "/api/hardware") return route.fulfill({ json: { state: "ready", available: true, product: "Fixture receiver", activeStream: null } });
         if (pathname === "/api/runtime/diagnostics") return route.fulfill({ json: { warnings: [], services: { ais: { state: "idle" }, adsb: { state: "idle" } } } });
-        if (["/api/settings", "/api/activity-summary", "/api/command-palette", "/api/spectrum"].includes(pathname)) return route.fulfill({ status: 503 });
+        if (["/api/settings", "/api/activity-summary", "/api/command-palette", "/api/spectrum", "/api/activity-events"].includes(pathname)) return route.fulfill({ status: 503 });
       }
       unexpected.push(`${method} ${pathname}`);
       return route.fulfill({ status: 404 });
@@ -166,6 +166,7 @@ const test = base.extend<{ feed: Awaited<ReturnType<typeof installFixture>> }>({
 });
 
 async function open(page: Page) {
+  await expect(launcher(page)).toBeVisible();
   await launcher(page).click();
   await expect(explorer(page)).toBeVisible();
 }
@@ -211,7 +212,7 @@ test("compares complete surveys and keeps observed RDS, catalog names, favoritin
   feed.enableAudio();
   await page.goto("/fm");
   await expect(receiver(page)).toContainText(station.name);
-  await expect(page.getByLabel("FM stations", { exact: true })).toContainText("Radio Nervión");
+  await expect(page.getByLabel("FM stations", { exact: true })).toContainText("Radio Nervion");
   await open(page);
   const panel = explorer(page);
   await expect(panel).toContainText("Simulated");
@@ -219,7 +220,7 @@ test("compares complete surveys and keeps observed RDS, catalog names, favoritin
   await expect(panel.getByRole("img", { name: "Survey frequency plot" })).toBeVisible();
   const match = panel.getByRole("listitem").filter({ hasText: "88.00 MHz" });
   await expect(match).toContainText("Catalog candidates");
-  await expect(match).toContainText("Radio Nervión");
+  await expect(match).toContainText("Radio Nervion");
   await expect(match).toContainText("Observed PS");
   await expect(match).toContainText("AIR ONE");
   await expect(match).toContainText("4321");
@@ -300,6 +301,7 @@ test.describe("compact survey panel", () => {
     const height = () => list.evaluate((element) => element.clientHeight);
     const before = await height();
     expect(before).toBeGreaterThanOrEqual(108);
+    await expect(launcher(page)).toBeVisible();
     await launcher(page).tap();
     const panel = explorer(page);
     await expect(panel).toBeInViewport();
