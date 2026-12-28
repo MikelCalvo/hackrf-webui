@@ -36,6 +36,8 @@ Use the two panel buttons to open or hide the sides of each radio workspace. Dra
 
 FM station search accepts a name or frequency, including `88,9` and `88.9 MHz`. Manual tuning accepts either decimal separator.
 
+While listening to FM, use **−10**, **−30** or the timeline to replay recent audio. Pause listening without stopping reception, select **Go live** to catch up or **Clip** to download a WAV. On a phone, tap the rewind icon in the RX bar first. [Buffer length, browser support and clip selection](docs/runtime.md#fm-replay).
+
 ## SIGINT workspace
 
 `/sigint` is the analysis layer above the live radio modules. It is designed to let you leave a scanner running, come back later and review what actually happened.

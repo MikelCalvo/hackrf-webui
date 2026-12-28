@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { attachFmStream } from "@/lib/fm-live";
+import { FmReplay, useFmReplay } from "@/components/fm-replay";
 import { RadioIcon } from "@/components/radio-icon";
 import { appendApiToken } from "@/lib/api-client";
 import { formatRadioSessionAudioUrl } from "@/lib/narrowband";
@@ -75,9 +77,9 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [resume, setResume] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState("");
-  const audio = useRef<HTMLAudioElement>(null);
   const { label, freq } = tuning(session);
   const scanning = "mode" in session && session.mode === "scan";
   const recording = "recording" in session && session.recording;
@@ -85,24 +87,27 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
   const source = audible ? formatRadioSessionAudioUrl(session.id) : null;
   const [joined, setJoined] = useState<string | null>(null);
   const enabled = listen || joined === session.id;
-  useEffect(() => {
-    const player = audio.current!;
-    player.volume = volume;
-  }, [volume]);
+  // A new element flushes browser-decoded audio on retune; the RF session stays put.
+  const station = session.kind === "fm" && enabled && source && session.activeStation && !session.pendingStation
+    ? `${session.id}:${session.streamId}:${session.activeStation.freqMhz}:${attempt}` : null;
+  const { audio, replay } = useFmReplay(station, volume, muted);
   useEffect(() => {
     const player = audio.current!;
     setResume(false);
-    if (!source || !enabled) return;
+    if (!source || !enabled || (session.kind === "fm" && !station)) return;
     let live = true;
-    player.src = source;
-    void player.play().catch(() => { if (live) setResume(true); });
+    const fail = () => { if (live) setResume(true); };
+    const detach = station ? attachFmStream(player, session.id, fail) : undefined;
+    if (!station) player.setAttribute("src", source);
+    void player.play().catch(fail);
     return () => {
       live = false;
+      detach?.();
       player.pause();
       player.removeAttribute("src");
       player.load();
     };
-  }, [source, enabled]);
+  }, [source, enabled, station, session.kind, session.id, audio, attempt]);
   useEffect(() => {
     setFailure("");
     setStopping(false);
@@ -119,16 +124,13 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
       <span className="rx-state" data-state={state} title={session.lastError ?? session.message}>
         {recording && <b className="mr-2 text-rose-300">REC</b>}{state}
       </span>
-      <audio ref={audio} muted={muted} preload="none" onError={() => setResume(true)} onEnded={() => setResume(true)} />
+      <audio key={station ?? "native"} ref={audio} preload="none" onError={() => setResume(true)} onEnded={() => setResume(true)} />
+      {station && replay && freq && <FmReplay key={station} node={replay} frequency={freq} />}
       {session.kind !== "ais" && session.kind !== "adsb" && (
         <div className="rx-sound">
           {(!enabled || resume) && <button type="button" aria-label="Resume receiver audio" title="Resume audio" onClick={() => {
             setJoined(session.id);
-            if (source && enabled) {
-              const player = audio.current!;
-              player.src = source;
-              void player.play().then(() => setResume(false), () => setResume(true));
-            }
+            if (source && enabled) setAttempt((value) => value + 1);
           }}><RadioIcon name="play" /></button>}
           <button type="button" aria-label={muted ? "Unmute receiver" : "Mute receiver"} onClick={() => setMuted(!muted)}>
             <RadioIcon name={muted || !volume ? "muted" : "speaker"} />

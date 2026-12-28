@@ -8,8 +8,8 @@ import type {
 
 const TRUE_VALUES = new Set(["1", "true", "yes", "y", "on", "sim", "simulator"]);
 const SPECTRUM_BINS = 96;
-// Four independent 24 ms mono frames, not a series of short MP3 files. Repeated
-// ID3/Xing headers prevent some browsers from ever reaching `playing` on a stream.
+// Four independent 24 ms mono frames. Match the native stream without injecting
+// new ID3/Xing file headers and a new duration every 100 milliseconds.
 const SILENT_MP3_FRAME = new Uint8Array(384);
 SILENT_MP3_FRAME.set(Buffer.from("fffb94c40003c00001a40000002000003480000004", "hex"));
 const SILENT_MP3_CHUNK = Buffer.concat(Array(4).fill(SILENT_MP3_FRAME));

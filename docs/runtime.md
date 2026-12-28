@@ -8,6 +8,14 @@ One HackRF serves one live session. Leaving its module does not stop reception. 
 
 For API clients, `GET /api/radio/sessions` returns the current owner. Send `X-Receiver-Session: idle` on `POST /api/radio/sessions` for an idle-only start. To change modules, obtain confirmation and send the exact current session ID instead. A mismatched expectation or a cross-module request without confirmation returns `409` without stopping the current owner. Legacy FM stream URLs also refuse to take over another module. Use `PATCH` or `DELETE` on `/api/radio/sessions/{id}` to target a specific session.
 
+### FM replay
+
+The listening tab keeps two minutes by default. Choose 30 seconds, 1, 2 or 5 minutes on the RX bar. Only the length preference is stored in this browser. The buffer holds decoded mono PCM in RAM (about 29 MB at five minutes, 48 kHz). A long pause stops at the oldest available sample. Mute and volume apply after buffering. Changing the station, restarting audio, stopping reception or reloading the tab clears the buffer. Navigation within the app does not.
+
+**Clip** downloads a 16-bit mono WAV from the current playhead to live, or a custom range measured back from live. For example, Start 20 and End 5 saves 15 seconds. This is a listening copy of the decoded stream, not original RF evidence or a new SIGINT entry. The server does not write a replay file.
+
+Replay requires a secure context (localhost, loopback or HTTPS), Web Audio and AudioWorklet. Without these you can still listen live. Where available, Media Source Extensions feed the existing MP3 session into the player incrementally. Browser suspension or a loss of connectivity can interrupt buffering.
+
 ## Start script
 
 The recommended production-style start is:

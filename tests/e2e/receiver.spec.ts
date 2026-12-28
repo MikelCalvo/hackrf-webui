@@ -113,8 +113,9 @@ test("FM retunes in place and the player survives navigation", async ({ page, re
     await expect.poll(async () => (await (await request.get("/api/hardware")).json()).activeStream?.freqHz)
       .toBe(Number(freq) * 1_000_000);
   }
-  const player = page.locator("audio[src*='/audio']");
+  const player = bar.locator("audio[src]");
   await expect(player).toHaveCount(1);
+  await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.1);
   const url = await player.getAttribute("src");
   await page.locator('nav a[href="/sigint"]').click();
   await expect(page).toHaveURL(/sigint$/);

@@ -63,8 +63,12 @@ export class ReplayRing {
     if (next === this.capacity) return;
     const keep = Math.min(this.filled, next);
     const buffer = new Int16Array(next);
-    for (let frame = this.written - keep; frame < this.written; frame += 1) {
-      buffer[frame % next] = this.buffer[frame % this.capacity];
+    for (let frame = this.written - keep; frame < this.written;) {
+      const read = frame % this.capacity;
+      const write = frame % next;
+      const size = Math.min(this.written - frame, this.capacity - read, next - write);
+      buffer.set(this.buffer.subarray(read, read + size), write);
+      frame += size;
     }
     this.buffer = buffer;
     this.capacity = next;
@@ -78,9 +82,10 @@ export class ReplayRing {
     const to = Math.min(Math.floor(end), this.written);
     if (!(to > from)) return new Int16Array(0);
     const samples = new Int16Array(to - from);
-    for (let frame = from; frame < to; frame += 1) {
-      samples[frame - from] = this.buffer[frame % this.capacity];
-    }
+    const index = from % this.capacity;
+    const first = Math.min(samples.length, this.capacity - index);
+    samples.set(this.buffer.subarray(index, index + first));
+    if (first < samples.length) samples.set(this.buffer.subarray(0, samples.length - first), first);
     return samples;
   }
 
@@ -131,7 +136,7 @@ export class ReplayRing {
 const scope = globalThis;
 
 if (typeof scope.registerProcessor === "function") {
-  const MAX_COPY_FRAMES = 1_000_000;
+  const MAX_COPY_FRAMES = 96_000;
 
   class FmReplayProcessor extends scope.AudioWorkletProcessor {
     constructor(options) {
@@ -161,10 +166,10 @@ if (typeof scope.registerProcessor === "function") {
         case "capacity": ring.setCapacity(message.frames); break;
         case "copy": {
           // Bounded slices keep the audio thread from stalling on a long clip.
-          const start = Math.floor(message.start);
-          const end = Math.min(Math.floor(message.end), start + MAX_COPY_FRAMES);
-          const samples = ring.copy(start, end);
-          this.port.postMessage({ type: "copy", id: message.id, samples }, [samples.buffer]);
+          // Anchor the first read here, not to the last UI update (up to 200 ms old).
+          const start = message.start ?? ring.written - message.behind;
+          const samples = ring.copy(start, start + Math.min(message.length, MAX_COPY_FRAMES));
+          this.port.postMessage({ type: "copy", start, samples }, [samples.buffer]);
           return;
         }
         default: return;

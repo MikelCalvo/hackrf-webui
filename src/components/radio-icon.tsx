@@ -1,4 +1,7 @@
 const paths = {
+  pause: "M7 5h3v14H7z M14 5h3v14h-3z",
+  rewind: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2",
+  download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   play: "M7 4v16l13-8z",
   stop: "M5 5h14v14H5z",
   refresh: "M20 11a8 8 0 1 0-2 6M20 4v7h-7",
