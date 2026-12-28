@@ -68,9 +68,15 @@ Include:
 - known limitations
 - verification commands that passed
 
-## 6. Tag
+## 6. Publish from main
+
+After CI passes, confirm that `main` points to the tested commit and that the tag does not exist. Dispatch the Release workflow once. It checks the package version and changelog, reruns the gates, creates the annotated tag and publishes the release. Do not push a tag first.
 
 ```bash
-git tag -a vX.Y.Z -m "vX.Y.Z"
-git push origin main --tags
+gh workflow run release.yml --ref main -f version=vX.Y.Z -f prerelease=false -F notes=@release-notes.md
+gh run list --workflow release.yml --limit 1
+gh run watch RUN_ID --exit-status
+gh release view vX.Y.Z
 ```
+
+Keep the notes file outside the source tree. Verify the peeled tag commit against the tested SHA. If publishing is interrupted after tagging, check both the existing tag and release before any recovery action.

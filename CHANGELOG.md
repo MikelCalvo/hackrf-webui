@@ -4,6 +4,15 @@ All notable changes to `hackrf-webui` are tracked here.
 
 ## Unreleased
 
+## 1.2.0 - 2026-12-28
+
+- The global RX bar shows the active module, exact frequency, channel, state and recording indicator. Mute and Stop remain available when navigating. Switching modules requires confirmation; a stale handover cannot stop a newer session.
+- FM, PMR, Airband, Maritime, MORSE, AIS and ADS-B now have independent resizable panels, a focus mode, keyboard controls and narrow-screen drawers. Scanner actions stay visible. Phone navigation moves to the bottom.
+- SIGINT saves review decisions immediately and keeps priority separate. Search and filter counts include the full archive, with pagination and automatic refresh that preserves selection, scroll and pending notes.
+- Fixed decimal-comma tuning, FM frequency search, incorrect channel selection in Airband and Maritime, and accidental loss of presets and saved locations. Improved the setup dialog, diagnostics, Settings and FM coverage on small screens.
+- Added MORSE scanning and review, persistent receiver settings and controls for local AI jobs since 1.1.0. Updated web, catalog and offline audio dependencies and pinned dump1090-fa 11.1. Fixed map request headers and receiver identification.
+- API change: clients replacing another module must send the confirmed session ID in `X-Receiver-Session`. Conflicts return HTTP 409. See [runtime details](docs/runtime.md#live-receiver).
+
 ## 1.1.0 - 2026-08-11
 
 - Replaced the previous YAMNet/WebRTC audio-analysis pipeline with local SIGINT Audio v2: Silero VAD v6 detects bounded radio-voice regions and `Systran/faster-whisper-base` transcribes only those regions, with pinned model assets and revisions, benchmark tooling and the original WAV retained as the source of truth.

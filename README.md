@@ -28,15 +28,25 @@ It runs on your machine. There is no cloud account, no hosted backend and no rem
 - Setup script that can prepare system dependencies, native receivers, maps, AI assets and the ADS-B backend.
 - Redacted `/runtime` diagnostics panel for support-friendly health checks without exposing tokens or device serials.
 
+## Receiver and workspace controls
+
+The RX bar stays visible during reception, even while you review captures or open Settings. Select the frequency to return to the active module. Mute silences the browser, not the receiver. **Stop** ends the displayed session. If you start another module, the app asks before switching. A second tab can join a session with Play.
+
+Use the two panel buttons to open or hide the sides of each radio workspace. Drag a divider or focus it and use the arrow keys to resize. Double-click or press Enter to restore its default width. **Focus** hides both panels without losing your layout. Each module remembers its own preferences in this browser. Below 900 px, panels open as drawers; Escape closes the drawer. On phones the module bar moves to the bottom.
+
+FM station search accepts a name or frequency, including `88,9` and `88.9 MHz`. Manual tuning accepts either decimal separator.
+
 ## SIGINT workspace
 
 `/sigint` is the analysis layer above the live radio modules. It is designed to let you leave a scanner running, come back later and review what actually happened.
 
 It currently has three main areas:
 
-- `Captures`: a queue of activity-triggered captures from `PMR`, `AIRBAND` and `MARITIME`, with search, module filters, review-state filters, AI-state filters, `WAV only` and `IQ only` views.
+- `Captures`: a paginated queue of activity-triggered captures from `PMR`, `AIRBAND`, `MARITIME` and `MORSE`, with search, module filters, review-state filters, AI-state filters, `WAV only` and `IQ only` views.
 - `Evidence detail`: the selected capture, audio playback, raw `IQ` download, signal metadata, coordinates, receiver settings, local AI summary, acoustic labels, analyst notes and keep / flag / discard review state.
 - `ADS-B` / `AIS` replay: persisted aircraft and vessel tracks from local history, with archive lists, offline-capable map playback, timeline scrubber, play/pause and jump-to-latest controls.
+
+Search covers the full archive, including older transcripts and Morse evidence. A review decision saves immediately. You can set priority separately. The visible queue checks for new captures every four seconds, even when AI is idle.
 
 The local AI pass classifies saved audio as speech, noise, music or unknown, adds voice-activity evidence and keeps its analysis jobs visible next to the capture review.
 
