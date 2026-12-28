@@ -201,11 +201,16 @@ test("mobile drawers trap and restore focus, dismiss on backdrop or Escape, and 
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(other).toBeFocused();
   await opener.click();
+  // Observe each committed layout, not just CSS visibility during resize.
+  // A hidden drawer alone does not establish that the desktop panel took over.
+  await expect(dialog).toBeVisible();
   await page.setViewportSize(views[0]);
   await expect(dialog).toBeHidden();
+  await expect(page.getByRole("complementary", { name: "Filters" })).toBeVisible();
   await expect(input).toHaveValue("17");
   await page.setViewportSize(views[4]);
   await expect(input).toBeHidden();
+  await expect(opener).toHaveAttribute("aria-expanded", "false");
 });
 
 test("touch users can see a manual play button without hovering", async ({ browser, baseURL }) => {
