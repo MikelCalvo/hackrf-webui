@@ -213,8 +213,8 @@ test("history GET uses sensitive auth, validates sites and serves the exact no-s
     assert.equal(response.headers.get("cache-control"), "no-store");
   };
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) assert.equal(method in api, false);
-  check(await api.HEAD(request(query, { method: "HEAD" })), 405);
-  check(await api.OPTIONS(request(query, { method: "OPTIONS" })), 405);
+  check(await api.HEAD(), 405);
+  check(await api.OPTIONS(), 405);
   check(await GET(new Request("http://192.0.2.1/api/fm/history")), 403);
 
   recordFmObservation(site("local"), observation({ freqHz: 100_100_000 }));
