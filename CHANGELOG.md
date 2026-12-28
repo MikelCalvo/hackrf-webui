@@ -4,6 +4,17 @@ All notable changes to `hackrf-webui` are tracked here.
 
 ## Unreleased
 
+## 1.4.0 - 2026-12-28
+
+- Tune FM by typing a frequency or using the dial, keyboard, mouse wheel or touch controls. Search in either direction by signal strength. Cancelling returns to the original station without adding search steps to Recents.
+- Share favorites and recent stations across browsers on the same server. Organize favorites in folders, add notes and colors, reorder them and import or export JSON. Find favorites from the command palette.
+- Check the negotiated USB speed from the header. Runtime offers an optional two-second receive-only throughput test when the HackRF is idle and the link supports it.
+- Compare FM signal levels before and after a gain change, save gain profiles and see estimated SNR and clipping when measurements are available.
+- Keep volume, mute and EQ preferences per module. The live audio ducks during clip playback. Tabs coordinate audio output without stopping the receiver, and local pause survives FM retuning.
+- Keep station controls and the spectrum accessible on short screens.
+
+**Upgrade:** Back up the database and captures, then run `./start.sh` with Node.js 24. Rebuild the native audio helper and the web app. Migration `0007_station_library.sql` adds the station library without replacing local presets.
+
 ## 1.3.0 - 2026-12-28
 
 - FM listeners can pause, rewind and return to live without stopping reception. Choose 30 seconds to 5 minutes of in-memory audio and download a selected range as a WAV. Replay requires AudioWorklet on localhost or HTTPS. Improved live MP3 startup and simulator playback.
