@@ -88,6 +88,18 @@ test("confirms PI only after two valid matching groups and decodes European PTY"
   }
 });
 
+test("ingest reports acceptance separately from the retained live PI, including timestamp ties", () => {
+  const decoder = station();
+  const now = T + 1;
+  assert.equal(decoder.ingest([PI, 0x800, OTHER_PI, 0], now), false);
+  assert.equal(decoder.ingest([0x0123, 0, 0, 0], now), false);
+  assert.equal(decoder.ingest(group(1), T), false);
+  assert.equal(decoder.snapshot(FREQ, now)?.pi, "E123");
+  assert.equal(decoder.ingest(group(1), now), true);
+  assert.equal(decoder.ingest(group(1, false, 0, 0, 0, OTHER_PI), now), true);
+  assert.equal(decoder.snapshot(FREQ, now), null, "accepted is not yet confirmed");
+});
+
 test("does not refresh PI freshness with rejected groups or stale timestamps", () => {
   const decoder = station();
   const sparse = group(1);

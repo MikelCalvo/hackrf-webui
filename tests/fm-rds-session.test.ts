@@ -9,6 +9,7 @@ import { PassThrough } from "node:stream";
 import { test, type TestContext } from "node:test";
 
 import type { FmRds } from "@/lib/fm-rds";
+import { FmRdsDecoder } from "@/server/fm-rds";
 import type { FmSessionSnapshot, RadioSessionEvent } from "@/lib/radio-session";
 import type { stationFromTune } from "@/lib/station-library";
 
@@ -21,30 +22,21 @@ const group = (hz = originHz, pi = "E123") => `RDS freq=${hz} blocks=${pi},04A0,
 const ack = (mhz: number) => `RETUNED target=${mhz.toFixed(6)} MHz tuned=${(mhz + 0.1).toFixed(6)} MHz\n`;
 const fail = (mhz: number) => `RETUNE_FAILED target=${mhz.toFixed(6)} MHz error=HACKRF_ERROR_OTHER\n`;
 
-// The protocol owner tests decoding. This double exposes the integration's
-// exact admitted blocks and requires new groups after a reset or silence.
+// Keep real group admission and PI confirmation. Fill out the presentation
+// fields to exercise what the history writer and live view may expose.
 const ingested: Array<readonly number[]> = [];
 const observations: { site: import("@/lib/fm-survey").FmSite; sample: import("@/lib/fm-survey").FmObservation }[] = [];
 const scans: import("@/lib/fm-survey").FmScan[] = [];
 let storageDown = false;
-class DecoderDouble {
-  private pi = 0;
-  private count = 0;
-  private last = 0;
-
-  reset() { this.pi = this.count = this.last = 0; }
-  ingest(blocks: readonly number[], nowMs: number) {
+class DecoderDouble extends FmRdsDecoder {
+  override ingest(blocks: readonly number[], nowMs: number) {
     ingested.push(blocks);
-    if (this.pi !== blocks[0] || nowMs - this.last > 6_000) this.count = 0;
-    this.pi = blocks[0];
-    this.count++;
-    this.last = nowMs;
+    return super.ingest(blocks, nowMs);
   }
-  snapshot(freqHz: number, nowMs: number): FmRds | null {
-    return this.count < 2 || nowMs - this.last > 6_000 ? null : {
-      freqHz, pi: this.pi.toString(16).toUpperCase(), updatedAt: new Date(this.last).toISOString(),
-      ps: "AIR PS", radioText: "Live multiplex", pty: 4, ptyLabel: "Sport",
-      alternativeFrequenciesHz: [103_300_000], artist: null, title: null,
+  override snapshot(freqHz: number, nowMs: number): FmRds | null {
+    const decoded = super.snapshot(freqHz, nowMs);
+    return decoded && {
+      ...decoded, ps: "AIR PS", radioText: "Live multiplex", alternativeFrequenciesHz: [103_300_000],
     };
   }
 }
@@ -248,6 +240,35 @@ test("off-center or missing spectrum cannot promote a live PI to a reception", a
   write(group(originHz, "BEEF") + spectrum(originHz)); tick(60);
   write(group(originHz, "BEEF")); tick(140);
   assert.deepEqual(observations.map(({ sample }) => sample.pi), [null, "BEEF"]);
+});
+
+const rejectedGroup = (hz: number) => `RDS freq=${hz} blocks=E123,0CA0,FFFF,4142\n`; // C' must repeat PI
+
+for (const gap of [0, 200]) test(`rejected RDS cannot reattribute a skipped native report (${gap} ms)`, async (t) => {
+  const { current, tick, write } = await setup(t);
+  tick(400);
+  write(spectrum(originHz)); tick(200); // sampled at 600 ms
+  write(group().repeat(2) + spectrum(originHz, true, -40_000));
+  tick(gap); // the 300 ms poll never sees this off-center report
+  write(rejectedGroup(originHz) + spectrum(originHz)); tick(300 - gap);
+  assert.equal(current().rds?.pi, "E123", "live decoding is independent of evidence");
+  assert.deepEqual(observations.map(({ sample }) => sample.pi), [null]);
+  // An invalid group must neither arm the report nor erase a valid one.
+  write(group(originHz, "BEEF").repeat(2) + rejectedGroup(originHz) + spectrum(originHz)); tick();
+  assert.deepEqual(observations.map(({ sample }) => sample.pi), [null, "BEEF"]);
+});
+
+test("rejected RDS cannot carry a probe identity to the next survey report", async (t) => {
+  const { current, hackrfService: device, write } = await setup(t);
+  const id = current().streamId!;
+  assert.ok(device.retune(nextHz, "probe", "wfm", null, id, "survey"));
+  write(ack(next.freqMhz) + group(nextHz).repeat(2) + spectrum(nextHz, true, 40_000));
+  write(rejectedGroup(nextHz) + spectrum(nextHz));
+  assert.equal(device.getWfmSurveyRds(id, nextHz)?.pi, "E123");
+  assert.equal(device.getReportedWfmRds(id, device.getSpectrumFeed().frame, true), null);
+  write(group(nextHz, "CAFE").repeat(2) + spectrum(nextHz));
+  assert.equal(device.getReportedWfmRds(id, device.getSpectrumFeed().frame, true)?.pi, "CAFE");
+  assert.equal(current().rds, null);
 });
 
 test("RDS after a spectrum line cannot borrow that report, even in the same millisecond", async (t) => {
