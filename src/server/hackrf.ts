@@ -32,7 +32,7 @@ import {
   isHackrfSimulatorEnabled,
 } from "@/server/hackrf-simulator";
 
-const LEVEL_RE = /LEVEL rms=([0-9.]+) peak=([0-9.]+) rf=([0-9.]+)/;
+const LEVEL_RE = /LEVEL rms=([0-9.]+) peak=([0-9.]+) rf=([0-9.]+)(?: clipped=(\d+) samples=(\d+))?/;
 const RECORDING_OPEN_WAV_RE = /^Recording activity WAV: (.+)$/;
 const RECORDING_OPEN_IQ_RE = /^Recording activity IQ: (.+)$/;
 const RECORDING_SAVED_WAV_RE = /^Recording saved WAV: (.+)$/;
@@ -377,6 +377,9 @@ class HackRFService {
 
     this.activeStream.session.freqHz = freqHz;
     this.activeStream.session.label = label;
+    this.activeStream.spectrum = null;
+    this.activeStream.telemetry = null;
+    this.activeStream.session.telemetry = null;
     this.activeStream.session.phase = "running";
     this.activeStream.session.phaseSince = new Date().toISOString();
     this.activeStream.session.pendingFreqHz = null;
@@ -1046,6 +1049,7 @@ class HackRFService {
             rms: Number.parseFloat(match[1]),
             peak: Number.parseFloat(match[2]),
             rf: Number.parseFloat(match[3]),
+            ...(match[4] ? { clipped: Number(match[4]), samples: Number(match[5]) } : {}),
             updatedAt: new Date().toISOString(),
           };
           this.activeStream.telemetry = telemetry;

@@ -50,7 +50,7 @@ async function simulatedFm(t: TestContext) {
   const confirm = (freq: number) => stderr.write(`RETUNED target=${freq.toFixed(6)} MHz tuned=${freq.toFixed(6)} MHz\n`);
   const errors: RadioSessionEvent[] = [];
   events.subscribe(fm.id, (event) => { if (event.type === "session-error") errors.push(event); });
-  return { fm, current, reject, confirm, streamId, errors, hardware: () => hackrfService.getStatus().activeStream };
+  return { fm, current, reject, confirm, streamId, errors, stderr, hardware: () => hackrfService.getStatus().activeStream };
 }
 
 test("rejected FM retune restores playback on the same stream and allows the same target again", async (t) => {
@@ -198,4 +198,17 @@ test("FM simulator still completes a retune without native stderr", async (t) =>
   t.mock.timers.tick(900);
   assert.equal(current().pendingStation, null);
   assert.deepEqual(current().activeStation, next);
+});
+
+test("raw ADC counters are optional and cannot be carried across retune", async (t) => {
+  const { fm, hardware, stderr, confirm } = await simulatedFm(t);
+  stderr.write("LEVEL rms=0.1 peak=2 rf=12.8 clipped=3 samples=420000\n");
+  assert.equal(hardware()?.telemetry?.clipped, 3);
+  assert.equal(hardware()?.telemetry?.samples, 420000);
+  await fm.update({ station: next });
+  stderr.write("LEVEL rms=0.1 peak=2 rf=12.8 clipped=9 samples=420000\n");
+  confirm(next.freqMhz);
+  assert.equal(hardware()?.telemetry, null);
+  stderr.write("LEVEL rms=0.1 peak=2 rf=12.8\n");
+  assert.equal(hardware()?.telemetry?.clipped, undefined);
 });

@@ -151,6 +151,8 @@ export type SignalLevelTelemetry = {
   rms: number;
   peak: number;
   rf: number;
+  clipped?: number;
+  samples?: number;
   updatedAt: string;
 };
 

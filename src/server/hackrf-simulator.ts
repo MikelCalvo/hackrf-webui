@@ -78,7 +78,18 @@ export function createSimulatedSpectrumFrame(
   mode: AudioDemodMode,
   now = Date.now(),
 ): SpectrumFrame {
-  const spanHz = mode === "wfm" ? 2_400_000 : mode === "am" ? 600_000 : mode === "cw" ? 25_000 : 200_000;
+  const spanHz = mode === "am" ? 600_000 : mode === "cw" ? 25_000 : 200_000;
+  if (mode === "wfm") {
+    const spanHz = 2_400_000;
+    // Fixed virtual multiplex: retuning moves the window, not the stations.
+    // Use the same -72..0 dB relative scale as the WFM helper.
+    const bins = Array.from({ length: SPECTRUM_BINS }, (_, i) => {
+      const hz = freqHz + (i / SPECTRUM_BINS - .5) * spanHz;
+      const delta = Math.abs(hz - (99_900_000 + Math.round((hz - 99_900_000) / 600_000) * 600_000));
+      return roundMetric(.31 + .025 * Math.sin(i + now / 300) + .66 * Math.max(0, 1 - delta / 100_000));
+    });
+    return { bins, centerFreqHz: freqHz, spanHz, peakIndex: bins.indexOf(Math.max(...bins)), updatedAt: new Date(now).toISOString() };
+  }
   const seed = (Math.abs(Math.round(freqHz / 1000)) % 251) / 251;
   const sweep = (Math.sin(now / 850 + seed * Math.PI * 2) + 1) / 2;
   const peakIndex = Math.max(0, Math.min(SPECTRUM_BINS - 1, Math.round((0.4 + sweep * 0.2) * (SPECTRUM_BINS - 1))));

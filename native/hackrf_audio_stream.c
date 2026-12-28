@@ -100,6 +100,8 @@ typedef struct {
     double report_peak;
     double report_rf_sum_sq;
     uint64_t report_rf_count;
+    uint64_t report_iq_pairs;
+    uint64_t report_rail_hits;
     double spectrum_i[SPECTRUM_WINDOW_SIZE];
     double spectrum_q[SPECTRUM_WINDOW_SIZE];
     uint32_t spectrum_pos;
@@ -864,7 +866,11 @@ static int emit_audio_sample(stream_state_t* state, double sample)
             double rf_rms = state->report_rf_count > 0
                 ? sqrt(state->report_rf_sum_sq / (double) state->report_rf_count)
                 : 0.0;
-            fprintf(stderr, "LEVEL rms=%.6f peak=%.6f rf=%.6f\n", rms, state->report_peak, rf_rms);
+            fprintf(stderr, "LEVEL rms=%.6f peak=%.6f rf=%.6f clipped=%llu samples=%llu\n",
+                    rms, state->report_peak, rf_rms, (unsigned long long) state->report_rail_hits,
+                    (unsigned long long) state->report_iq_pairs);
+            state->report_iq_pairs = 0;
+            state->report_rail_hits = 0;
             emit_spectrum_frame(state);
             fflush(stderr);
             state->report_count = 0;
@@ -951,6 +957,14 @@ static void process_iq_sample(stream_state_t* state, int8_t raw_i, int8_t raw_q)
     double next_cos = 0.0;
     double next_sin = 0.0;
 
+    /* Count a pair once if either ADC component reaches an 8-bit rail.
+       This is distinct from the post-demodulation audio peak. */
+    if (state->report_interval_samples > 0) {
+        state->report_iq_pairs++;
+        if (raw_i == INT8_MIN || raw_i == INT8_MAX || raw_q == INT8_MIN || raw_q == INT8_MAX) {
+            state->report_rail_hits++;
+        }
+    }
     mixed_i = (double) raw_i * state->osc_cos - (double) raw_q * state->osc_sin;
     mixed_q = (double) raw_i * state->osc_sin + (double) raw_q * state->osc_cos;
 

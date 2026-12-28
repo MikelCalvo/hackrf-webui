@@ -1,0 +1,78 @@
+import type { AudioControls } from "@/lib/radio";
+import type { SignalLevelTelemetry, SpectrumFrame } from "@/lib/types";
+
+export type GainProfile = AudioControls & { name: string };
+export function validGainProfile(value: unknown): value is GainProfile {
+  if (!value || typeof value !== "object") return false;
+  const { name, lna, vga, audioGain } = value as GainProfile;
+  return typeof name === "string" && !!name.trim() && name.length <= 40
+    && Number.isInteger(lna) && lna >= 0 && lna <= 40 && lna % 8 === 0
+    && Number.isInteger(vga) && vga >= 0 && vga <= 62 && vga % 2 === 0
+    && Number.isFinite(audioGain) && audioGain >= .2 && audioGain <= 8;
+}
+
+function fresh(at: string, now: number) {
+  const age = now - Date.parse(at);
+  return age >= 0 && age <= 1500;
+}
+
+// The native WFM DFT is scaled relative to *this frame's* strongest bin,
+// not to dBm. Never use display-smoothed or auto-contrasted canvas values.
+function spectrum(frame: SpectrumFrame | null, hz: number, now: number) {
+  if (!frame || frame.centerFreqHz !== hz || !fresh(frame.updatedAt, now)
+    || frame.bins.length < 64 || !Number.isFinite(frame.spanHz) || frame.spanHz < 1_600_000
+    || !frame.bins.every((v) => v >= 0 && v <= 1)) return null;
+  const width = frame.spanHz / frame.bins.length;
+  const bins = frame.bins.map((v, i) => ({ offset: (i - frame.bins.length / 2) * width, db: (v - 1) * 72 }));
+  // Mask LO feedthrough from the +250 kHz WFM tuning offset.
+  const usable = bins.filter(({ offset }) => Math.abs(offset - 250_000) > width * 1.5);
+  const refs = usable.filter(({ offset }) => Math.abs(offset) >= 150_000).map(({ db }) => db).sort((a,b) => a - b);
+  const median = refs[Math.floor(refs.length / 2)];
+  return { bins: usable, noiseDb: median > -72 ? median : null };
+}
+
+export function estimateFmQuality(frame: SpectrumFrame | null, level: SignalLevelTelemetry | null, hz: number, now: number) {
+  if (frame && frame.centerFreqHz !== hz) return null;
+  const view = spectrum(frame, hz, now);
+  const live = level && fresh(level.updatedAt, now) ? level : null;
+  if (!view && !live) return null;
+  const levelDbfs = live && Number.isFinite(live.rf) && live.rf > 0 ? 20 * Math.log10(live.rf / 128) : null;
+  const clipRate = live?.samples && live.samples > 0 && live.clipped !== undefined && live.clipped >= 0 && live.clipped <= live.samples
+    ? live.clipped / live.samples : null;
+  const noiseDb = view?.noiseDb ?? null;
+  let snrDb: number | null = null;
+  if (view && noiseDb !== null) {
+    const channel = view.bins.filter(({ offset }) => Math.abs(offset) <= 90_000);
+    // Compare power over the same bandwidth; subtract the noise contribution.
+    const ratio = channel.reduce((sum, bin) => sum + 10 ** ((bin.db - noiseDb) / 10), 0) / channel.length - 1;
+    if (ratio > 1 && Number.isFinite(ratio)) snrDb = 10 * Math.log10(ratio);
+  }
+  return { levelDbfs, noiseDb, snrDb, clipRate };
+}
+
+export type FmQuality = NonNullable<ReturnType<typeof estimateFmQuality>>;
+
+/** Find the first persistent FM-width lobe in the requested direction. */
+export function findFmSignal(frames: SpectrumFrame[], hz: number, direction: 1 | -1, now: number, origin = hz): number | null {
+  const votes = new Map<number, number>();
+  const times = new Set<string>();
+  for (const frame of frames) {
+    if (times.has(frame.updatedAt)) continue;
+    times.add(frame.updatedAt);
+    const view = spectrum(frame, hz, now);
+    if (!view || view.noiseDb === null) continue;
+    const noise = view.noiseDb;
+    const seen = new Set<number>();
+    for (let i = 1; i < view.bins.length - 1; i++) {
+      const { offset, db } = view.bins[i];
+      if (Math.abs(offset) > 800_000 || db < noise + 12 || db < view.bins[i - 1].db || db < view.bins[i + 1].db) continue;
+      const band = view.bins.filter((v) => Math.abs(v.offset - offset) <= 90_000 && v.db > noise + 8);
+      if (band.length < 3) continue;
+      const center = band.reduce((sum, v) => sum + v.offset * (v.db - noise), 0) / band.reduce((sum,v) => sum + v.db - noise, 0);
+      const target = Math.round((hz + center) / 50_000) * 50_000;
+      if ((target - origin) * direction >= 150_000 && target >= 64_000_000 && target <= 108_000_000) seen.add(target);
+    }
+    for (const target of seen) votes.set(target, (votes.get(target) ?? 0) + 1);
+  }
+  return [...votes.keys()].filter((f) => votes.get(f)! >= 2).sort((a,b) => (a - b) * direction)[0] ?? null;
+}
