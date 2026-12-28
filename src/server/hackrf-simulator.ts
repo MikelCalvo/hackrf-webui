@@ -8,10 +8,11 @@ import type {
 
 const TRUE_VALUES = new Set(["1", "true", "yes", "y", "on", "sim", "simulator"]);
 const SPECTRUM_BINS = 96;
-const SILENT_MP3_CHUNK = Uint8Array.from(Buffer.from(
-  "SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYyLjEyLjEwMAAAAAAAAAAAAAAA//tAwAAAAAAAAAAAAAAAAAAAAAAASW5mbwAAAA8AAAAFAAACwABoaGhoaGhoaGhoaGhoaGhoaGhojo6Ojo6Ojo6Ojo6Ojo6Ojo6Ojo60tLS0tLS0tLS0tLS0tLS0tLS0tNra2tra2tra2tra2tra2tra2tra//////////////////////////8AAAAATGF2YzYyLjI4AAAAAAAAAAAAAAAAJAMGAAAAAAAAAsDztPdIAAAAAAD/+xDEAAPAAAGkAAAAIAAANIAAAARMQU1FMy4xMDEgKGJldGEgMylVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/7EsQpg8AAAaQAAAAgAAA0gAAABFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVf/7EMRTg8AAAaQAAAAgAAA0gAAABFVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//sSxH0DwAABpAAAACAAADSAAAAEVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV//sQxKcDwAABpAAAACAAADSAAAAEVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVU=",
-  "base64",
-));
+// Four independent 24 ms mono frames, not a series of short MP3 files. Repeated
+// ID3/Xing headers prevent some browsers from ever reaching `playing` on a stream.
+const SILENT_MP3_FRAME = new Uint8Array(384);
+SILENT_MP3_FRAME.set(Buffer.from("fffb94c40003c00001a40000002000003480000004", "hex"));
+const SILENT_MP3_CHUNK = Buffer.concat(Array(4).fill(SILENT_MP3_FRAME));
 
 export type HackrfSimulatorEnv = Record<string, string | undefined>;
 
@@ -99,7 +100,7 @@ export function createSimulatedSpectrumFrame(
 }
 
 export function createSimulatedAudioStream(options: SimulatedAudioStreamOptions = {}): SimulatedAudioStream {
-  const chunkIntervalMs = Math.max(5, Math.min(1000, options.chunkIntervalMs ?? 100));
+  const chunkIntervalMs = Math.max(5, Math.min(1000, options.chunkIntervalMs ?? 96));
   const morseSampleRate = 10_000;
   let morseOffset = 0;
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -129,7 +130,7 @@ export function createSimulatedAudioStream(options: SimulatedAudioStreamOptions 
       return;
     }
     try {
-      controller.enqueue(SILENT_MP3_CHUNK.slice());
+      controller.enqueue(Uint8Array.from(SILENT_MP3_CHUNK));
       if (options.onMorsePcm) {
         const sampleCount = Math.max(1, Math.round((morseSampleRate * chunkIntervalMs) / 1000));
         const samples = new Float32Array(sampleCount);

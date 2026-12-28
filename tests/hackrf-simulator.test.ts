@@ -67,6 +67,22 @@ test("simulator emits deterministic MORSE PCM sidecar frames when requested", as
   assert.ok(frames.some((frame) => frame.some((sample) => Math.abs(sample) > 0.1)));
 });
 
+test("simulator feeds the browser continuous 48 kHz mono MP3 frames without file boundaries", async () => {
+  const simulated = createSimulatedAudioStream();
+  const reader = simulated.stream.getReader();
+  try {
+    for (let chunk = 0; chunk < 2; chunk++) {
+      const { value } = await reader.read();
+      assert.ok(value);
+      // 128 kb/s MPEG-1 Layer III: 1152 frames at 48 kHz = 24 ms, 384 bytes.
+      assert.equal(value.length % 384, 0);
+      for (let offset = 0; offset < value.length; offset += 384) {
+        assert.deepEqual([...value.slice(offset, offset + 4)], [0xff, 0xfb, 0x94, 0xc4]);
+      }
+    }
+  } finally { await reader.cancel(); }
+});
+
 test("createSimulatedAudioStream yields cancellable audio bytes", async () => {
   const abortController = new AbortController();
   let closed = false;
