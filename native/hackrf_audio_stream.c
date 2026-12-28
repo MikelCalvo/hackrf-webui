@@ -21,6 +21,8 @@
 #define M_PI 3.14159265358979323846
 #endif
 
+#include "fm_rds.h"
+
 #define SPECTRUM_WINDOW_SIZE 128
 #define SPECTRUM_FLOOR_DB 72.0
 /* CW keeps a 500 Hz complex RF passband and synthesizes a 700 Hz sidetone. */
@@ -78,6 +80,12 @@ typedef struct {
     // confirmed listening decision starts a new even epoch. The callback
     // owns the DSP state; the command thread only posts transitions.
     atomic_uint wfm_epoch;
+    // RDS also needs a boundary on ordinary in-place tunes, independently
+    // of the PCM mute fence. An odd generation is inside hackrf_set_freq.
+    atomic_uint rds_generation;
+    unsigned int rds_seen, rds_discard;
+    bool rds_enabled;
+    rds_decoder_t rds;
     unsigned int callback_epoch;
     uint32_t discard_transfers;
     uint32_t queue_depth;
@@ -1045,6 +1053,20 @@ static void process_iq_sample(stream_state_t* state, int8_t raw_i, int8_t raw_q)
     state->prev_i = filtered_i;
     state->prev_q = filtered_q;
 
+    if (state->rds_enabled) {
+        uint16_t blocks[4];
+        if (rds_sample(&state->rds, demod, blocks)) {
+            // Serialize the generation check and line with the retune ACK.
+            // Never stamp an old group with the next station's frequency.
+            flockfile(stderr);
+            if (state->rds_seen == atomic_load(&state->rds_generation) &&
+                state->callback_epoch == atomic_load(&state->wfm_epoch)) {
+                fprintf(stderr, "RDS freq=%llu blocks=%04X,%04X,%04X,%04X\n",
+                        (unsigned long long)state->freq_hz, blocks[0], blocks[1], blocks[2], blocks[3]);
+            }
+            funlockfile(stderr);
+        }
+    }
     process_demod_audio(state, demod);
 }
 
@@ -1075,6 +1097,15 @@ static int rx_callback(hackrf_transfer* transfer)
 
     if (state->mode == DEMOD_WFM) {
         const unsigned int epoch = atomic_load(&state->wfm_epoch);
+        const unsigned int generation = atomic_load(&state->rds_generation);
+        if (generation != state->rds_seen || epoch != state->callback_epoch) {
+            memset(&state->rds.state, 0, sizeof(state->rds.state));
+            state->rds_seen = generation;
+            state->rds_discard = state->queue_depth;
+        }
+        state->rds_enabled = state->report_interval_samples && !(generation & 1U) &&
+                             !(epoch & 1U) && !state->rds_discard;
+        if (state->rds_discard) state->rds_discard--;
         if (epoch != state->callback_epoch) {
             state->callback_epoch = epoch;
             // No libhackrf calls from the USB thread. Skip completions
@@ -1143,6 +1174,7 @@ static int configure_mode(stream_state_t* state)
 
     switch (state->mode) {
     case DEMOD_WFM:
+        rds_init(&state->rds);
         state->rf_rate = 500000;
         state->tune_offset_hz = 250000;
         state->rf_cutoff_hz = 180000;
@@ -1296,6 +1328,7 @@ int main(int argc, char** argv)
 
     memset(&state, 0, sizeof(state));
     atomic_init(&state.wfm_epoch, 0);
+    atomic_init(&state.rds_generation, 0);
     atomic_init(&state.stop_requested, false);
     atomic_init(&state.freq_hz, 0);
     state.mode = DEMOD_AM;
@@ -1587,7 +1620,9 @@ int main(int argc, char** argv)
                             close_activity_recordings(&state, true);
                         }
                         if (!seek) reset_activity_detector(&state, true);
+                        if (state.mode == DEMOD_WFM) atomic_fetch_add(&state.rds_generation, 1U);
                         result = hackrf_set_freq(state.device, next_tuned_freq_hz);
+                        flockfile(stderr);
                         if (result == HACKRF_SUCCESS) {
                             state.freq_hz = next_freq_hz;
                             state.tuned_freq_hz = next_tuned_freq_hz;
@@ -1597,6 +1632,8 @@ int main(int argc, char** argv)
                             fprintf(stderr, "RETUNE_FAILED target=%.6f MHz error=%s\n",
                                     next_freq_hz / 1e6, hackrf_error_name(result));
                         }
+                        if (state.mode == DEMOD_WFM) atomic_fetch_add(&state.rds_generation, 1U);
+                        funlockfile(stderr);
                         fflush(stderr);
                     }
                 } else {
