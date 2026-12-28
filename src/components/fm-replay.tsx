@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReceiverOutputGate } from "@/components/receiver-audio-focus";
 import { RadioIcon } from "@/components/radio-icon";
 import { createListeningOutput, type Equalizer } from "@/lib/receiver-audio";
 import {
@@ -15,20 +16,33 @@ function preference() {
 }
 
 /** For FM, attach only after loading the worklet. A failed load leaves native audio intact. */
-export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, volume: number, muted: boolean, eq: Equalizer) {
+export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, volume: number, muted: boolean, eq: Equalizer,
+  outputGate: ReceiverOutputGate) {
   const audio = useRef<HTMLAudioElement>(null);
   const [graph, setGraph] = useState<{ key: string; context: AudioContext; replay: AudioWorkletNode | null } | null>(null);
-  const output = useRef<ReturnType<typeof createListeningOutput> | null>(null);
+  const output = useRef<{ player: HTMLAudioElement; stage: ReturnType<typeof createListeningOutput> } | null>(null);
   const settings = useRef({ volume, muted, eq });
-  useEffect(() => {
-    const player = audio.current!;
-    settings.current = { volume, muted, eq };
-    if (output.current) output.current.apply(muted ? 0 : volume, eq);
+  const applyOutput = useCallback((player: HTMLAudioElement, forceMute = false) => {
+    const { volume, muted, eq } = settings.current;
+    const silent = forceMute || muted || !outputGate.isAllowed();
+    if (output.current?.player === player) output.current.stage.apply(silent ? 0 : volume, eq);
     else {
       player.volume = volume;
-      player.muted = muted;
+      player.muted = silent;
     }
-  }, [volume, muted, eq, playerKey, enabled]);
+  }, [outputGate]);
+  useLayoutEffect(() => {
+    const player = audio.current!;
+    const unbind = outputGate.bind(() => applyOutput(player));
+    return () => {
+      applyOutput(player, true);
+      unbind();
+    };
+  }, [playerKey, outputGate, applyOutput]);
+  useLayoutEffect(() => {
+    settings.current = { volume, muted, eq };
+    applyOutput(audio.current!);
+  }, [volume, muted, eq, playerKey, enabled, applyOutput]);
 
   // Avoid rerouting native radio if it is flat. Once routed, keep the same
   // graph until the element is replaced (a MediaElementSource cannot be undone).
@@ -52,11 +66,11 @@ export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, vo
         });
         const stage = createListeningOutput(context);
         const { volume, muted, eq } = settings.current;
-        stage.apply(muted ? 0 : volume, eq);
+        stage.apply(muted || !outputGate.isAllowed() ? 0 : volume, eq);
         processor?.connect(stage.input);
         const source = context.createMediaElementSource(player);
         source.connect(processor ?? stage.input);
-        output.current = stage;
+        output.current = { player, stage };
         // The element must feed the FM ring at full level. EQ, ducking and tab
         // coordination affect only output; exported samples bypass them all.
         player.volume = 1;
@@ -85,11 +99,14 @@ export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, vo
         processor.port.close();
         processor.disconnect();
       }
-      output.current = null;
+      if (output.current?.player === player) {
+        output.current.stage.apply(0, settings.current.eq);
+        output.current = null;
+      }
       setGraph(null);
       if (context.state !== "closed") void context.close();
     };
-  }, [playerKey, fm, enabled, route]);
+  }, [playerKey, fm, enabled, route, outputGate]);
   const active = graph?.key === playerKey ? graph : null;
   return { audio, replay: active?.replay ?? null, context: active?.context ?? null };
 }

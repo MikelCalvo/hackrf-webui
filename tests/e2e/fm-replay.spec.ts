@@ -249,7 +249,53 @@ test("FM replay rewinds, pauses, saves a clip and returns to live without touchi
   await expect(bar).toHaveCount(0);
 });
 
-test("only the selected tab is audible without resetting FM replay", async ({ page, context, request }) => {
+test("FM audio waits for the previous tab to go silent before taking over without resetting replay", async ({ page, context, request }) => {
+  const focusKey = "hackrf-webui.receiver-output.v1";
+  // Hold just the first document's focus messages, not its audio renderer or session feed.
+  await page.addInitScript((key) => {
+    const pending: (() => void)[] = [];
+    let held = true;
+    const defer = (event: MessageEvent | StorageEvent, replay: () => void) => {
+      if (!held) return;
+      event.stopImmediatePropagation();
+      pending.push(replay);
+    };
+    const NativeChannel = window.BroadcastChannel;
+    window.BroadcastChannel = class extends NativeChannel {
+      constructor(name: string) {
+        super(name);
+        if (name === key) this.addEventListener("message", (event: MessageEvent) => {
+          defer(event, () => this.dispatchEvent(new MessageEvent("message", { data: event.data })));
+        });
+      }
+    };
+    window.addEventListener("storage", (event) => {
+      if (event.key === key) defer(event, () => window.dispatchEvent(new StorageEvent("storage", {
+        key: event.key, newValue: event.newValue, storageArea: localStorage,
+      })));
+    });
+    Object.assign(window, { focusGate: {
+      pending: () => pending.length,
+      deliver: () => { held = false; pending.splice(0).forEach((replay) => replay()); },
+    } });
+  }, focusKey);
+  // Record the output-stage gate transitions in browser time, independent of
+  // the analyser's retained samples. This catches overlap during delivery too.
+  await context.addInitScript(() => {
+    const levels: { time: number; level: number }[] = [];
+    const outputs = new WeakSet<AudioParam>();
+    const connect = AudioNode.prototype.connect as (this: AudioNode, ...args: unknown[]) => unknown;
+    AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+      if (this instanceof GainNode && args[0] instanceof AudioDestinationNode) outputs.add(this.gain);
+      return connect.apply(this, args);
+    } as typeof AudioNode.prototype.connect;
+    const value = Object.getOwnPropertyDescriptor(AudioParam.prototype, "value")!;
+    Object.defineProperty(AudioParam.prototype, "value", { ...value, set(this: AudioParam, level: number) {
+      value.set!.call(this, level);
+      if (outputs.has(this)) levels.push({ time: performance.timeOrigin + performance.now(), level });
+    } });
+    Object.assign(window, { focusLevels: levels });
+  });
   const broadcast = execFileSync("ffmpeg", ["-v", "error", "-i", "pipe:0", "-ar", "48000", "-f", "mp3",
     "-b:a", "128k", "-flush_packets", "1", "pipe:1"], { input: chirpWav(45) });
   await context.route("**/api/radio/sessions/*/audio*", (route) =>
@@ -269,8 +315,26 @@ test("only the selected tab is audible without resetting FM replay", async ({ pa
   const remote = second.getByRole("region", { name: "Active receiver" });
   await remote.getByRole("button", { name: "Resume receiver audio" }).click();
   await expect(remote.getByRole("group", { name: "FM replay" })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { focusGate: { pending(): number } }).focusGate.pending())).toBeGreaterThan(0);
+  // More than two analyser windows: the new player has decoded audio, but it
+  // must not reach its output even though the old tab has not seen the request.
+  for (let sample = 0; sample < 3; sample++) {
+    await second.waitForTimeout(200);
+    expect((await heard(page)).rms).toBeGreaterThan(0.05);
+    expect((await heard(second)).rms, "requester must stay silent while the owner is still audible").toBeLessThan(0.001);
+  }
+  await page.evaluate(() => (window as unknown as { focusGate: { deliver(): void } }).focusGate.deliver());
   await expect.poll(async () => (await heard(second)).rms).toBeGreaterThan(0.05);
   await expect.poll(async () => (await heard(page)).rms).toBeLessThan(0.001);
+  const levels = (tab: Page) => tab.evaluate(() => (window as unknown as {
+    focusLevels: { time: number; level: number }[];
+  }).focusLevels);
+  const [previous, next] = await Promise.all([levels(page), levels(second)]);
+  const silenced = previous.find((entry, index) => entry.level === 0 && previous[index - 1]?.level > 0);
+  const granted = next.find((entry) => entry.level > 0);
+  expect(silenced, "the former owner must close its actual output gate").toBeDefined();
+  expect(granted, "the new owner must open its actual output gate").toBeDefined();
+  expect(granted!.time, "no overlap at the two output gates").toBeGreaterThanOrEqual(silenced!.time);
   await expect(replay.getByRole("status")).toHaveText("−0:02");
   const changes: string[] = [];
   page.on("request", (req) => { if (req.url().includes(endpoint) && req.method() !== "GET") changes.push(req.method()); });
@@ -295,6 +359,53 @@ test("only the selected tab is audible without resetting FM replay", async ({ pa
   await expect.poll(async () => (await heard(second)).rms).toBeLessThan(0.001);
   await expect(bar.locator("audio")).toHaveCount(1);
   await expect(remote.locator("audio")).toHaveCount(1);
+});
+
+test("native audio waits for the owner to reload before taking over with one click", async ({ page, context, request }) => {
+  await context.addInitScript(() => {
+    Reflect.deleteProperty(window, "AudioWorkletNode");
+    Reflect.deleteProperty(window, "MediaSource");
+  });
+  await page.addInitScript(() => {
+    const key = "hackrf-webui.receiver-output.v1";
+    const NativeChannel = window.BroadcastChannel;
+    window.BroadcastChannel = class extends NativeChannel {
+      constructor(name: string) {
+        super(name);
+        if (name === key) this.addEventListener("message", (event) => event.stopImmediatePropagation());
+      }
+    };
+    window.addEventListener("storage", (event) => { if (event.key === key) event.stopImmediatePropagation(); });
+  });
+  await context.route("**/api/radio/sessions/*/audio*", (route) =>
+    route.fulfill({ contentType: "audio/wav", body: chirpWav(30) }));
+  await page.goto("/fm");
+  await tuneFm(page, "99.9");
+  const first = page.getByRole("region", { name: "Active receiver" }).locator("audio");
+  const clock = (tab: Page) => tab.locator(".rx-bar audio").evaluate((el: HTMLAudioElement) => el.currentTime);
+  await expect.poll(() => clock(page)).toBeGreaterThan(0.1);
+  await expect(first).toHaveJSProperty("muted", false);
+  const [{ id, streamId }] = (await (await request.get(endpoint)).json()).sessions;
+  const second = await context.newPage();
+  await second.goto("/fm");
+  const bar = second.getByRole("region", { name: "Active receiver" });
+  const player = bar.locator("audio");
+  const changes: string[] = [];
+  for (const tab of [page, second]) {
+    tab.on("request", (req) => { if (req.url().includes(endpoint) && req.method() !== "GET") changes.push(req.method()); });
+  }
+  await bar.getByRole("button", { name: "Resume receiver audio" }).click();
+  await expect.poll(() => clock(second)).toBeGreaterThan(0.1);
+  await expect(first).toHaveJSProperty("muted", false);
+  await expect(player).toHaveJSProperty("muted", true);
+
+  await page.reload();
+  await expect(first).toHaveJSProperty("muted", true);
+  await expect(first).not.toHaveAttribute("src", /.+/);
+  await expect(player).toHaveJSProperty("muted", false);
+  await expect.poll(() => clock(second)).toBeGreaterThan(0.5);
+  expect(changes).toEqual([]);
+  expect((await (await request.get(endpoint)).json()).sessions[0]).toMatchObject({ id, streamId });
 });
 
 test("FM restores live sound and reports the rejected target before a retry", async ({ page, request }) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AUDIO_CLAIM_KEY, parseAudioClaim, updateAudioClaim, type AudioClaim } from "@/lib/receiver-audio";
 
 /** Each mounted capture supplies its own token so an unrelated pause cannot undo ducking. */
@@ -96,15 +96,56 @@ export function useCaptureDucking() {
   return { ducked: local || remote, trackCapture };
 }
 
+// Output code checks this synchronous gate as well as React's ownership state.
+export type ReceiverOutputGate = {
+  isAllowed: () => boolean;
+  bind: (apply: () => void) => () => void;
+};
+type LockRequest = { claim?: AudioClaim; controller: AbortController; unlock?: () => void };
+
 export function useReceiverAudioFocus() {
   const tab = useRef("");
   const current = useRef<AudioClaim | null>(null);
   const channel = useRef<BroadcastChannel | null>(null);
+  const locks = useRef<LockManager | undefined>(undefined);
+  const request = useRef<LockRequest | null>(null);
+  const allowedOutput = useRef(false);
+  const applyOutput = useRef<(() => void) | null>(null);
+  const outputGate = useMemo<ReceiverOutputGate>(() => ({
+    isAllowed: () => allowedOutput.current,
+    bind: (apply) => {
+      applyOutput.current = apply;
+      return () => { if (applyOutput.current === apply) applyOutput.current = null; };
+    },
+  }), []);
   const [ownsOutput, setOwnsOutput] = useState(false);
-  const accept = useCallback((incoming: AudioClaim) => {
-    current.current = updateAudioClaim(current.current, incoming);
-    setOwnsOutput(current.current.tab === tab.current && !current.current.released);
+  const allowOutput = useCallback((allowed: boolean) => {
+    if (allowedOutput.current === allowed) return;
+    allowedOutput.current = allowed;
+    applyOutput.current?.();
+    setOwnsOutput(allowed);
   }, []);
+  const relinquish = useCallback(() => {
+    // Do not wait for a React commit to silence the native player or Web Audio.
+    allowOutput(false);
+    const pending = request.current;
+    request.current = null;
+    if (pending?.unlock) pending.unlock();
+    else pending?.controller.abort();
+  }, [allowOutput]);
+  const accept = useCallback((incoming: AudioClaim) => {
+    const latest = updateAudioClaim(current.current, incoming);
+    if (latest === current.current) return;
+    current.current = latest;
+    const running = request.current;
+    if (!locks.current) {
+      // Older browsers keep the existing best-effort election, not exclusion.
+      allowOutput(latest.tab === tab.current && !latest.released);
+    } else if (running && latest.tab !== tab.current && !latest.released
+      && (!running.claim || updateAudioClaim(running.claim, latest) === latest)) {
+      relinquish();
+    }
+  }, [allowOutput, relinquish]);
   const readStored = useCallback(() => {
     try {
       const stored = parseAudioClaim(localStorage.getItem(AUDIO_CLAIM_KEY));
@@ -119,18 +160,42 @@ export function useReceiverAudioFocus() {
   const claimOutput = useCallback((takeOver = true) => {
     if (!tab.current) return;
     readStored();
-    const owner = current.current;
-    if (owner?.tab === tab.current && !owner.released) return;
-    if (!takeOver && owner && !owner.released) return;
-    publish({ tab: tab.current, sequence: Math.max(Date.now(), (owner?.sequence ?? 0) + 1) });
-  }, [publish, readStored]);
+    const latest = current.current;
+    const claim = { tab: tab.current, sequence: Math.max(Date.now(), (latest?.sequence ?? 0) + 1) };
+    const manager = locks.current;
+    if (!manager) {
+      if (allowedOutput.current || (!takeOver && latest && !latest.released)) return;
+      publish(claim);
+      return;
+    }
+    if (request.current) return;
+    const pending: LockRequest = { claim: takeOver ? claim : undefined, controller: new AbortController() };
+    request.current = pending;
+    // Takeovers queue cooperatively; retunes only try an idle lock. Notices
+    // ask the previous owner to yield, but can never grant audible output.
+    const options = takeOver ? { signal: pending.controller.signal } : { ifAvailable: true };
+    void manager.request(AUDIO_CLAIM_KEY, options, (lock) => {
+      if (!lock || request.current !== pending) return;
+      return new Promise<void>((unlock) => {
+        pending.unlock = unlock;
+        allowOutput(true);
+      });
+    }).catch(() => {
+      // Cancellation or denied lock access never bypasses exclusion.
+    }).finally(() => {
+      if (request.current === pending) relinquish();
+    });
+    if (takeOver) publish(claim);
+  }, [allowOutput, publish, readStored, relinquish]);
   const release = useCallback(() => {
     readStored();
-    const owner = current.current;
-    if (owner?.tab === tab.current && !owner.released) publish({ ...owner, released: true });
-  }, [publish, readStored]);
+    relinquish();
+    const latest = current.current;
+    if (latest?.tab === tab.current && !latest.released) publish({ ...latest, released: true });
+  }, [publish, readStored, relinquish]);
   useEffect(() => {
     tab.current ||= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    locks.current = navigator.locks;
     const receive = (raw: unknown) => {
       const claim = parseAudioClaim(raw);
       if (claim) accept(claim);
@@ -153,5 +218,5 @@ export function useReceiverAudioFocus() {
       channel.current = null;
     };
   }, [accept, readStored, release]);
-  return { ownsOutput, claimOutput, release };
+  return { ownsOutput, claimOutput, release, outputGate };
 }

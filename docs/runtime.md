@@ -28,7 +28,9 @@ The library is shared by clients connected to the same server, not private to a 
 
 Volume, mute and equalizer are saved per module in the current browser. Use **Audio settings** for Flat, Voice or Music and browser-supported output devices. Output selection can require HTTPS or loopback, browser permission and OS support. Media keys affect listening, not the radio session. The tab title follows the confirmed station.
 
-Tabs on the same origin coordinate audio when storage events or BroadcastChannel are available. Choose **Listen in this tab** to move playback. This does not stop the radio or transfer replay data to another browser. While a recording plays, live output falls to 25% of its current setting. Pausing or ending the last clip restores the current level without undoing manual mute. Listening effects are downstream of the FM replay buffer and do not alter exported WAV samples.
+Tabs on the same origin and in the same browser profile use an exclusive Web Lock where available. Choose **Listen in this tab** to move playback. The requesting tab stays silent until the previous tab silences its output and releases the lock. A suspended tab may delay the handoff; closing or reloading it frees the lock. In-app navigation keeps listening; a reloaded tab does not claim output automatically. If Web Locks are unavailable, storage events or BroadcastChannel provide best-effort coordination only: delays can cause brief overlap, and without either channel, tabs cannot coordinate. If lock access is denied, the receiver stays silent rather than bypassing exclusion.
+
+Moving playback does not stop the radio or restart or transfer either tab's replay buffer. While a recording plays, live output falls to 25% of its current setting. Pausing or ending the last clip restores the current level without undoing manual mute. Listening effects are downstream of the FM replay buffer and do not alter exported WAV samples.
 
 ### FM dial and signal quality
 

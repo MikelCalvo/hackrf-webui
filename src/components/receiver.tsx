@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { attachFmStream } from "@/lib/fm-live";
 import { FmReplay, useFmReplay } from "@/components/fm-replay";
 import { RadioIcon } from "@/components/radio-icon";
-import { CapturePlayback, useCaptureDucking, useReceiverAudioFocus } from "@/components/receiver-audio-focus";
+import { CapturePlayback, useCaptureDucking, useReceiverAudioFocus, type ReceiverOutputGate } from "@/components/receiver-audio-focus";
 import { useReceiverSink } from "@/components/receiver-audio-sink";
 import { useReceiverMediaSession } from "@/components/receiver-media-session";
 import { LISTENING_PREFS_KEY, listeningOutput, listeningPreference, parseListeningPreferences, type ListeningPreference, type ListeningPreferences } from "@/lib/receiver-audio";
@@ -83,8 +83,9 @@ function SwitchDialog({ request, finish }: { request: SwitchRequest; finish: (ok
 }
 
 /** A single player stays mounted across navigation. Never start a second RF stream to resume audio. */
-function ReceiverBar({ session, listen, ownsOutput, claimOutput, ducked, preference, changePreference }: {
+function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, ducked, preference, changePreference }: {
   session: RadioSessionSnapshot; listen: boolean; ownsOutput: boolean; claimOutput: () => void; ducked: boolean;
+  outputGate: ReceiverOutputGate;
   preference: ListeningPreference; changePreference: (patch: Partial<ListeningPreference>) => void;
 }) {
   const { stop, offline, setMuted } = useReceiver();
@@ -109,9 +110,9 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, ducked, prefere
     ? `${session.id}:${session.streamId}:${session.activeStation.freqMhz}:${attempt}` : null;
   const playerKey = station ?? `native:${session.id}:${attempt}`;
   const output = listeningOutput(volume, muted || mediaPaused, ducked, ownsOutput);
-  // Native scanning can briefly lose the stream without replacing its media
-  // element; keep the already-routed output graph alive through those gaps.
-  const { audio, replay, context } = useFmReplay(playerKey, isFm, enabled && (!isFm || !!station), output.volume, output.muted, eq);
+  // Feed user preferences to the player independently of React's focus state.
+  // The synchronous output gate handles focus even between React commits.
+  const { audio, replay, context } = useFmReplay(playerKey, isFm, enabled && (!isFm || !!station), output.volume, muted || mediaPaused, eq, outputGate);
   const sink = useReceiverSink(audio, context, playerKey);
   const resumeAudio = useCallback(() => {
     claimOutput();
@@ -273,7 +274,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
     try { localStorage.setItem(LISTENING_PREFS_KEY, JSON.stringify(next)); } catch { /* Optional storage. */ }
   }, [activeModule]);
   const setMuted = useCallback((muted: boolean) => changePreference({ muted }), [changePreference]);
-  const { ownsOutput, claimOutput, release } = useReceiverAudioFocus();
+  const { ownsOutput, claimOutput, release, outputGate } = useReceiverAudioFocus();
   const { ducked, trackCapture } = useCaptureDucking();
   const [localId, setLocalId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -381,7 +382,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   return (
     <ReceiverContext.Provider value={{ session, offline, muted: preference.muted, setMuted, refresh, start, stop, subscribe }}>
       {session && <ReceiverBar session={session} listen={session.id === localId} ownsOutput={ownsOutput}
-        claimOutput={claimOutput} ducked={ducked} preference={preference} changePreference={changePreference} />}
+        claimOutput={claimOutput} outputGate={outputGate} ducked={ducked} preference={preference} changePreference={changePreference} />}
       {tuningError ? (
         <div role="alert" className="shrink-0 bg-rose-950 px-4 py-2 text-sm text-rose-100">{tuningError}</div>
       ) : (notice || rejection) && (
