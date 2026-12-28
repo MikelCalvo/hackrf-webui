@@ -14,6 +14,7 @@ import type { RadioEventBus } from "@/server/radio/event-bus";
 import type { RadioSessionStore } from "@/server/radio/session-store";
 
 const FM_TELEMETRY_POLL_MS = 300;
+const FM_RETUNE_NOTICE_MS = 5_000;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -59,6 +60,8 @@ export class FmSession {
 
   private pendingStation: RadioSessionFmStation | null = null;
 
+  private retuneStartedAt: number | null = null;
+
   private telemetry: FmSessionSnapshot["telemetry"] = null;
 
   private spectrum: FmSessionSnapshot["spectrum"] = null;
@@ -93,7 +96,7 @@ export class FmSession {
       streamId: this.streamId,
       telemetry: this.telemetry,
       spectrum: this.spectrum,
-      audioAvailable: this.streamId !== null,
+      audioAvailable: this.streamId !== null && this.state !== "error",
       message,
       lastError: this.lastError,
     };
@@ -190,12 +193,15 @@ export class FmSession {
     this.request.controls = nextControls;
     this.request.station = nextStation;
 
-    if (!controlsChanged && !stationChanged) {
+    // Repeating a timed-out command must replace the unconfirmed native
+    // stream: its eventual reply cannot be attributed to a second command.
+    const retry = this.state === "error" && !!patch.station;
+    if (!controlsChanged && !stationChanged && !retry) {
       if (!this.pendingStation) this.publishSnapshot(`${streamLabel(this.request.station)} remains on air.`);
       return this.getSnapshot();
     }
 
-    await this.startStation(nextStation, controlsChanged);
+    await this.startStation(nextStation, controlsChanged || retry);
     return this.getSnapshot();
   }
 
@@ -231,6 +237,7 @@ export class FmSession {
     }
 
     this.lastError = null;
+    this.retuneStartedAt = null;
     this.pendingStation = station;
     this.activeStation = forceRestart ? station : this.activeStation;
     this.state = forceRestart ? "starting" : "tuning";
@@ -256,6 +263,7 @@ export class FmSession {
         this.streamId,
       );
       if (ok) {
+        this.retuneStartedAt = Date.now();
         return;
       }
     }
@@ -312,26 +320,26 @@ export class FmSession {
 
   private settleRetune(stream: StreamSessionSnapshot | null): boolean {
     const target = this.pendingStation;
-    if (!target || !this.activeStation || !stream || stream.id !== this.streamId || stream.demodMode !== "wfm"
+    if (this.retuneStartedAt === null || !target || !this.activeStation || !stream
+      || stream.id !== this.streamId || stream.demodMode !== "wfm"
       || stream.phase !== "running" || stream.pendingFreqHz !== null) return false;
 
     const matches = (station: RadioSessionFmStation) =>
       stream.freqHz === Math.round(station.freqMhz * 1_000_000) && stream.label === streamLabel(station);
-    if (matches(target)) {
-      this.activeStation = target;
-      this.pendingStation = null;
-      this.state = "active";
-      this.publishSnapshot(this.buildMessage(target));
-      return true;
-    }
-
     // RETUNE_FAILED clears the native pending fields but keeps the original stream.
-    // Only resume when the receiver confirms that exact previous station.
-    if (!matches(this.activeStation)) return false;
-    this.request.station = this.activeStation;
+    const accepted = matches(target);
+    if (!accepted && !matches(this.activeStation)) return false;
+    this.retuneStartedAt = null;
+    this.lastError = null;
     this.pendingStation = null;
     this.state = "active";
-    this.publishError(`Could not tune to ${target.freqMhz} MHz. Still listening at ${this.activeStation.freqMhz} MHz.`, true);
+    if (accepted) {
+      this.activeStation = target;
+      this.publishSnapshot(this.buildMessage(target));
+    } else {
+      this.request.station = this.activeStation;
+      this.publishError(`Could not tune to ${target.freqMhz} MHz. Still listening at ${this.activeStation.freqMhz} MHz.`, true);
+    }
     return true;
   }
 
@@ -353,6 +361,16 @@ export class FmSession {
         ? spectrumFeed.frame
         : null;
 
+    if (this.retuneStartedAt !== null) {
+      if (this.settleRetune(activeStream)) return;
+      if (Date.now() - this.retuneStartedAt >= FM_RETUNE_NOTICE_MS) {
+        if (this.state !== "error") this.publishError("FM tuning was not confirmed. Select the station again to retry or stop the receiver.");
+        return;
+      }
+      this.publishSnapshot(this.buildMessage(this.request.station));
+      return;
+    }
+
     if (!activeStream || (this.streamId && activeStream.id !== this.streamId)) {
       this.publishSnapshot("Waiting for FM stream confirmation.");
       return;
@@ -361,8 +379,6 @@ export class FmSession {
     if (!this.streamId) {
       this.streamId = activeStream.id;
     }
-
-    if (this.settleRetune(activeStream)) return;
 
     if (activeStream.phase === "retuning") {
       this.state = "tuning";

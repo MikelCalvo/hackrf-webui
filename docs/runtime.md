@@ -10,6 +10,8 @@ For API clients, `GET /api/radio/sessions` returns the current owner. Send `X-Re
 
 ### FM replay
 
+During a native FM retune, playback waits for the receiver to confirm the new frequency. A rejected change resumes the previous station live. If no reply arrives within five seconds, the RX strip reports the missing confirmation instead of guessing the frequency. A late reply can still settle the change. Selecting the station again after that warning opens a fresh audio stream in the same session.
+
 The listening tab keeps two minutes by default. Choose 30 seconds, 1, 2 or 5 minutes on the RX bar. Only the length preference is stored in this browser. The buffer holds decoded mono PCM in RAM (about 29 MB at five minutes, 48 kHz). A long pause stops at the oldest available sample. Mute and volume apply after buffering. Changing the station, restarting audio, stopping reception or reloading the tab clears the buffer. Navigation within the app does not.
 
 **Clip** downloads a 16-bit mono WAV from the current playhead to live, or a custom range measured back from live. For example, Start 20 and End 5 saves 15 seconds. This is a listening copy of the decoded stream, not original RF evidence or a new SIGINT entry. The server does not write a replay file.

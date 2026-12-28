@@ -30,7 +30,7 @@ async function simulatedFm(t: TestContext) {
   const { hackrfService } = await import("@/server/hackrf");
   const { FmSession } = await import("@/server/radio/fm-session");
   assert.equal(hackrfService.getStatus().product, "HackRF Simulator");
-  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.now() });
   const events = new RadioEventBus();
   const fm = new FmSession({ kind: "fm", module: "fm", station: first,
     controls: { lna: 16, vga: 12, audioGain: 2 } }, new RadioSessionStore(), events);
@@ -119,4 +119,83 @@ test("same-frequency presets keep the old identity if the label change is reject
   t.mock.timers.tick(300);
   assert.deepEqual(current().activeStation, alias);
   assert.equal(current().streamId, streamId);
+});
+// Exercise the actual native command/acknowledgement branch for just the
+// synchronous write. Leave stream startup, polling and teardown on the simulator.
+async function nativeCommands(t: TestContext) {
+  const fixture = await simulatedFm(t);
+  const { hackrfService } = await import("@/server/hackrf");
+  const stdin = new PassThrough();
+  const retune = hackrfService.retune.bind(hackrfService);
+  t.mock.method(hackrfService, "retune", (...args: Parameters<typeof retune>) => {
+    const stream = hackrfService["activeStream"];
+    assert.equal(stream?.source, "simulator");
+    Object.assign(stream, { source: "native", hackrf: { stdin } });
+    try { return retune(...args); }
+    finally { Object.assign(stream, { source: "simulator" }); }
+  });
+  return { ...fixture, stdin };
+}
+
+test("native FM never treats elapsed time as a positive retune acknowledgement", async (t) => {
+  const { fm, current, reject, confirm, streamId, hardware, stdin, errors } = await nativeCommands(t);
+  await fm.update({ station: next });
+  assert.equal(stdin.read().toString(), "FREQ 100500000\n");
+  t.mock.timers.tick(1_200);
+  assert.equal(hardware()?.pendingFreqHz, 100_500_000);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(current().state, "tuning");
+  reject(next.freqMhz);
+  t.mock.timers.tick(300);
+  assert.equal(current().pendingStation, null);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(current().streamId, streamId);
+  assert.equal(errors.length, 1);
+  await fm.update({ station: next });
+  assert.equal(stdin.read().toString(), "FREQ 100500000\n");
+  t.mock.timers.tick(1_200);
+  assert.deepEqual(current().activeStation, first);
+  confirm(next.freqMhz);
+  t.mock.timers.tick(300);
+  assert.deepEqual(current().activeStation, next);
+  assert.equal(current().pendingStation, null);
+  assert.equal(current().streamId, streamId);
+});
+
+for (const outcome of ["success", "rejection", "retry"] as const) {
+  test(`unconfirmed FM tuning stays explicit and can recover by ${outcome}`, async (t) => {
+    const { fm, current, confirm, reject, streamId, hardware, errors } = await nativeCommands(t);
+    await fm.update({ station: next });
+    t.mock.timers.tick(6_000);
+    assert.equal(current().state, "error");
+    assert.match(current().lastError ?? "", /not confirmed/i);
+    assert.equal(current().audioAvailable, false);
+    assert.deepEqual(current().activeStation, first);
+    assert.deepEqual(current().pendingStation, next);
+    assert.equal(hardware()?.pendingFreqHz, 100_500_000);
+    assert.equal(errors.length, 1);
+    if (outcome === "retry") {
+      await fm.update({ station: next });
+      assert.notEqual(current().streamId, streamId);
+      reject(next.freqMhz); // The prior stream cannot settle its replacement.
+    } else {
+      if (outcome === "success") confirm(next.freqMhz);
+      else reject(next.freqMhz);
+      assert.equal(current().streamId, streamId);
+    }
+    t.mock.timers.tick(600);
+    assert.equal(current().state, "active");
+    assert.equal(current().lastError, null);
+    assert.deepEqual(current().activeStation, outcome === "rejection" ? first : next);
+    assert.equal(current().pendingStation, null);
+    assert.equal(current().audioAvailable, true);
+  });
+}
+
+test("FM simulator still completes a retune without native stderr", async (t) => {
+  const { fm, current } = await simulatedFm(t);
+  await fm.update({ station: next });
+  t.mock.timers.tick(900);
+  assert.equal(current().pendingStation, null);
+  assert.deepEqual(current().activeStation, next);
 });

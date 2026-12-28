@@ -1149,7 +1149,7 @@ export function Dashboard({
   );
   const pendingPlayingId = useMemo(
     () =>
-      !isFmModule || !fmSession
+      !isFmModule || !fmSession || fmSession.state === "error"
         ? null
         :
       resolvePendingStationId(visible, hardware?.activeStream ?? null)

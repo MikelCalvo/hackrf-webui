@@ -618,10 +618,14 @@ class HackRFService {
     this.activeStream.telemetry = null;
     this.activeStream.session.telemetry = null;
 
-    const sessionId = this.activeStream.session.id;
-    this.activeStream.retuneTimer = setTimeout(() => {
-      this.completeRetuneSuccess(sessionId, freqHz, label);
-    }, RETUNE_SETTLE_MS);
+    // Native FM reports RETUNED or RETUNE_FAILED. Silence is not an ACK:
+    // keep the target until the matching line arrives, even after 450 ms.
+    if (this.activeStream.source !== "native" || this.activeStream.session.demodMode !== "wfm") {
+      const sessionId = this.activeStream.session.id;
+      this.activeStream.retuneTimer = setTimeout(() => {
+        this.completeRetuneSuccess(sessionId, freqHz, label);
+      }, RETUNE_SETTLE_MS);
+    }
 
     return true;
   }

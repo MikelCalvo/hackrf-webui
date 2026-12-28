@@ -259,6 +259,9 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   return (
     <ReceiverContext.Provider value={{ session, offline, muted, setMuted, refresh, start, stop, subscribe }}>
       {session && <ReceiverBar session={session} listen={session.id === localId} />}
+      {session?.kind === "fm" && session.state === "error" && session.pendingStation && session.lastError && !notice && (
+        <div role="alert" className="shrink-0 bg-rose-950 px-4 py-2 text-sm text-rose-100">{session.lastError}</div>
+      )}
       {notice && (
         <div role="alert" className="flex shrink-0 items-center justify-between gap-2 bg-rose-950 px-4 py-2 text-sm text-rose-100">
           {notice}
