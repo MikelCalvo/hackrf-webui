@@ -10,17 +10,18 @@ const MAX_AGE_MS = 6_000;
 
 function liveTarget(session: FmSessionSnapshot) {
   const station = session.activeStation;
-  if (!station || !session.streamId || session.state !== "active" || session.pendingStation || session.seeking) return null;
+  if (!station || !session.streamId || session.state !== "active" || session.pendingStation || session.seeking || session.scan) return null;
   const freqHz = Math.round(station.freqMhz * 1e6);
   return { key: `${session.streamId}:${freqHz}`, freqHz };
 }
 
 // HTTP polling can keep the player alive after SSE loss. Only the receiver's
 // event stream may deliver live metadata, never a polled or replayed sample.
-function useLiveRds(id: string) {
+function useLiveRds(id: string | undefined) {
   const { subscribe } = useReceiver();
   const [reading, setReading] = useState<Reading | null>(null);
   useEffect(() => {
+    if (!id) return;
     let lastSnapshot = -Infinity;
     let lastSample = -Infinity;
     let disconnectedAt = -Infinity;
@@ -74,6 +75,12 @@ function useLiveRds(id: string) {
     return () => { unsubscribe(); clearTimeout(timer); };
   }, [id, subscribe]);
   return reading;
+}
+
+export function useCurrentFmRds(session: FmSessionSnapshot | null): FmRds | null {
+  const reading = useLiveRds(session?.id);
+  const target = session && liveTarget(session);
+  return target && reading?.target === target.key ? reading.rds : null;
 }
 
 function RdsDetails({ rds }: { rds: FmRds }) {

@@ -57,7 +57,7 @@ export function FmGains({ session, quality, draft, onChange, onApply }: GainProp
   const active = session?.activeStation;
   const live = session?.controls;
   const changed = live && (draft.lna !== live.lna || draft.vga !== live.vga || draft.audioGain !== live.audioGain);
-  const canApply = session?.state === "active" && !session.seeking && !session.pendingStation && changed && !applying;
+  const canApply = session?.state === "active" && !session.scan && !session.seeking && !session.pendingStation && changed && !applying;
   function store(next: GainProfile[]) {
     try {
       localStorage.setItem(PROFILE_KEY, JSON.stringify(next));

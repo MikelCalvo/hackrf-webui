@@ -40,7 +40,7 @@ export function FmDial({ session, selected, catalog, favorites, changingStation,
   const [preview, setPreview] = useState<number | null>(null);
   const drag = useRef<{ id: number; x: number; start: number; width: number } | null>(null);
   const busy = sending || (!!pending && session?.state !== "error");
-  const locked = busy || searching;
+  const locked = busy || searching || !!session?.scan;
   const hz = Math.round(((session?.state !== "error" && pending || active || selected)?.freqMhz ?? 87.5) * 1e6);
   const center = preview ?? hz;
   const marks = useMemo(() => dialMarks(center, catalog, favorites), [catalog, center, favorites]);

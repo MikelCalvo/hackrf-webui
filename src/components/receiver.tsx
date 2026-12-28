@@ -12,6 +12,7 @@ import { LISTENING_PREFS_KEY, listeningOutput, listeningPreference, parseListeni
 import "./receiver-audio.css";
 import { appendApiToken } from "@/lib/api-client";
 import { formatRadioSessionAudioUrl } from "@/lib/narrowband";
+import { useCurrentFmRds } from "./fm-rds";
 import { APP_MODULES, getAppModulePath } from "@/lib/modules";
 import type { CreateRadioSessionRequest, RadioSessionEvent, RadioSessionModule, RadioSessionSnapshot } from "@/lib/radio-session";
 import { createRadioSession, listRadioSessions, stopRadioSession, updateRadioSession } from "@/lib/radio-session-client";
@@ -98,6 +99,9 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState("");
   const { label, freq } = tuning(session);
+  const fm = session.kind === "fm" ? session : null;
+  const live = useCurrentFmRds(fm);
+  const liveText = live?.radioText || [live?.artist, live?.title].filter(Boolean).join(" · ");
   const scanning = "mode" in session && session.mode === "scan";
   const recording = "recording" in session && session.recording;
   const audible = session.audioAvailable && (!scanning || session.state === "locked" || session.state === "active");
@@ -169,7 +173,7 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
   const listenHere = enabled && !ownsOutput;
   const showListen = audioModule && (!enabled || resume || listenHere || (mediaPaused && !replay));
   const listenLabel = listenHere ? "Listen in this tab" : "Resume receiver audio";
-  const state = offline ? "Reconnecting" : scanning && session.state === "monitoring" ? "Scanning" : session.state;
+  const state = offline ? "Reconnecting" : fm?.scan ? "Scanning" : scanning && session.state === "monitoring" ? "Scanning" : session.state;
   const name = moduleName(session.module);
   return (
     <section aria-label="Active receiver" className="rx-bar" onKeyDown={(event) => {
@@ -178,7 +182,10 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
       <Link href={getAppModulePath(session.module)} title={`Return to ${name}`} className="rx-station">
         <span className="rx-id">RX · {name}</span>
         <strong className="font-mono tabular-nums">{freq ? `${Number(freq.toFixed(6))} MHz` : "Tuning…"}</strong>
-        <span className="min-w-0 truncate text-slate-200">{label}</span>
+        <span className="min-w-0 truncate text-slate-200">
+          <span className="block truncate">{label}</span>
+          {liveText && <span className="block truncate text-xs text-teal-300" title={liveText}>Live RDS · {liveText}</span>}
+        </span>
       </Link>
       <span className="rx-state" data-state={state} title={session.lastError ?? session.message}>
         {recording && <b className="mr-2 text-rose-300">REC</b>}{state}
@@ -187,7 +194,7 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
       {station && replay && freq ? <FmReplay key={`replay:${station}`} node={replay} frequency={freq} paused={mediaPaused} setPaused={setMediaPaused} />
         : isFm && enabled && capabilities.fm && !resume && (
           <div className="fm-replay fm-replay-placeholder" aria-hidden="true" data-expanded="false">
-            {session.seeking ? "Searching FM…" : session.pendingStation ? "Tuning…" : "Live FM"}
+            {session.scan ? "Scanning FM…" : session.seeking ? "Searching FM…" : session.pendingStation ? "Tuning…" : "Live FM"}
           </div>
         )}
       {audioModule && (
