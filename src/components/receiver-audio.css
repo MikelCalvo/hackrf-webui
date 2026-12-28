@@ -1,0 +1,25 @@
+.rx-bar:has(.rx-audio-settings) { flex-wrap: wrap; row-gap: .25rem; }
+.rx-bar .rx-sound { gap: .25rem; }
+.rx-bar .rx-audio-settings {
+  order: 6; grid-column: 1 / -1; flex: 1 0 100%; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem;
+  border-top: 1px solid var(--line); padding-block: .25rem;
+  font-size: .75rem; color: var(--muted-strong);
+}
+.rx-audio-settings label { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; min-width: 0; }
+.rx-audio-settings select, .rx-bar .rx-audio-settings button {
+  min-width: 0; max-width: 100%; min-height: 2rem; padding: .25rem .5rem;
+  background: #091422; color: var(--foreground); border: 1px solid var(--line-strong); border-radius: .5rem;
+}
+.rx-audio-settings select:disabled, .rx-audio-settings button:disabled { opacity: .6; }
+.rx-audio-status:empty { display: none; }
+@media (max-width: 760px) {
+  .rx-bar:has(.rx-sound) .rx-state { grid-column: 1 / -1; grid-row: 1; justify-self: end; }
+  .rx-bar:has(.rx-sound) .rx-station { margin-right: 5.5rem; }
+  .rx-bar .rx-sound { grid-column: 2; grid-row: 2; }
+  .rx-bar:has(.rx-sound) .rx-stop { grid-column: 3; grid-row: 2; }
+  .rx-bar .rx-audio-settings :is(select, button) { min-height: 40px; }
+  .rx-audio-status { flex: 1 0 100%; }
+  .rx-bar .rx-sound input { width: clamp(2.25rem, 12vw, 4rem); }
+  .rx-bar:has(.fm-fold) .rx-stop { padding-inline: .5rem; }
+}

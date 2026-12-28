@@ -1,7 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import { emptySigintFilterOptions } from "../../src/lib/sigint-filters";
+import { encodeWavPcm16 } from "../../src/lib/fm-replay";
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
+test.beforeEach(async ({ context, baseURL }) => {
+  await context.route(/^https?:\/\//, (route) => new URL(route.request().url()).origin === baseURL ? route.fallback() : route.abort());
+  await context.addInitScript(() => {
     localStorage.setItem("hackrf-webui.location.v2", JSON.stringify({
       version: 2, configured: true, sourceMode: "catalog", gpsdFallbackMode: "catalog",
       catalogScope: { regionId: "europe", regionName: "Europe", countryId: "spain", countryCode: "ES",
@@ -125,4 +129,192 @@ test("FM retunes in place and the player survives navigation", async ({ page, re
   await expect(player).toHaveAttribute("src", url!);
   await bar.getByRole("button", { name: "Stop receiver" }).click();
   await expect(bar).toHaveCount(0);
+});
+
+const activeBar = { name: "Active receiver" };
+
+test("audio settings fit at 360px and remember each receiver module", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(HTMLMediaElement.prototype, "setSinkId");
+    Reflect.deleteProperty(AudioContext.prototype, "setSinkId");
+    Reflect.deleteProperty(window, "AudioContext");
+    Reflect.deleteProperty(Navigator.prototype, "mediaSession");
+    Reflect.deleteProperty(window, "AudioWorkletNode");
+  });
+  await page.goto("/pmr");
+  const bar = page.getByRole("region", activeBar);
+  const volume = bar.getByRole("slider", { name: "Receiver volume" });
+  const settings = bar.getByRole("button", { name: "Audio settings" });
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  await expect(page).toHaveTitle(/CH1.*HackRF WebUI/);
+  await volume.fill("0.42");
+  await settings.click();
+  const audio = bar.getByRole("group", { name: "Receiver audio settings" });
+  const box = (await audio.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(360);
+  await expect(audio).toContainText("Output selection unavailable");
+  await expect(audio).toContainText("System media controls unavailable");
+  await expect(audio.getByLabel("Equalizer")).toBeDisabled();
+  await expect(audio).toContainText("Equalizer unavailable");
+  await bar.getByRole("button", { name: "Stop receiver" }).click();
+  await expect(page).toHaveTitle("HackRF WebUI");
+  await page.goto("/fm");
+  await page.getByRole("button", { name: "Show Filters" }).click();
+  await page.getByRole("button", { name: /add preset/i }).click();
+  await page.getByLabel("FM preset frequency").fill("99.9");
+  await page.getByLabel("Tune FM frequency").click();
+  await page.keyboard.press("Escape");
+  await expect(volume).toHaveValue("1");
+  await volume.fill("0.7");
+  await bar.getByRole("button", { name: "Stop receiver" }).click();
+  await page.goto("/pmr");
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  await expect(volume).toHaveValue("0.42");
+});
+
+test("autoplay refusal leaves an explicit local resume without replacing the RF session", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let rejectOnce = true;
+    HTMLMediaElement.prototype.play = function () {
+      if (rejectOnce && this.closest(".rx-bar")) {
+        rejectOnce = false;
+        return Promise.reject(new DOMException("Autoplay was blocked", "NotAllowedError"));
+      }
+      return play.call(this);
+    };
+  });
+  await page.goto("/fm");
+  await page.getByRole("button", { name: /add preset/i }).click();
+  await page.getByLabel("FM preset frequency").fill("99.9");
+  await page.getByLabel("Tune FM frequency").click();
+  const bar = page.getByRole("region", activeBar);
+  await expect(bar).toContainText("99.9 MHz");
+  const [{ id }] = (await (await request.get(endpoint)).json()).sessions;
+  await bar.getByRole("button", { name: "Resume receiver audio" }).click();
+  await expect(bar.getByRole("group", { name: "FM replay" })).toBeVisible();
+  await expect(bar.locator("audio")).toHaveCount(1);
+  expect((await (await request.get(endpoint)).json()).sessions[0].id).toBe(id);
+});
+
+test("media keys control local listening and output selection uses the supported device API", async ({ page }) => {
+  await page.addInitScript(() => {
+    const handlers = new Map<string, () => void>();
+    const nativeSession = navigator.mediaSession;
+    nativeSession.setActionHandler = (action, handler) => {
+      if (handler) handlers.set(action, () => handler({ action }));
+      else handlers.delete(action);
+    };
+    window.addEventListener("test-media-action", (event) => handlers.get((event as CustomEvent<string>).detail)?.());
+    Object.defineProperty(navigator.mediaDevices, "selectAudioOutput", { configurable: true, value: async () => ({ deviceId: "fixture-sink" }) });
+    HTMLMediaElement.prototype.setSinkId = async function (id) {
+      if (id === "rejected-sink") throw new DOMException("Unavailable", "NotFoundError");
+      this.dataset.testSink = id;
+    };
+  });
+  await page.goto("/pmr");
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  const bar = page.getByRole("region", activeBar);
+  const receiver = bar.locator("audio[src]");
+  await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toContain("CH1");
+  const mediaKey = (action: string) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("test-media-action", { detail })), action);
+  await mediaKey("pause");
+  await expect(receiver).toHaveJSProperty("muted", true);
+  await mediaKey("play");
+  await expect(receiver).toHaveJSProperty("muted", false);
+  await bar.getByRole("button", { name: "Audio settings" }).click();
+  await bar.getByRole("button", { name: "Choose audio output" }).click();
+  await expect(receiver).toHaveAttribute("data-test-sink", "fixture-sink");
+  await bar.getByRole("button", { name: "Use system default" }).click();
+  await expect(receiver).toHaveAttribute("data-test-sink", "");
+  await page.evaluate(() => Object.defineProperty(navigator.mediaDevices, "selectAudioOutput", {
+    configurable: true, value: async () => ({ deviceId: "rejected-sink" }),
+  }));
+  await bar.getByRole("button", { name: "Choose audio output" }).click();
+  await expect(bar.getByRole("status").filter({ hasText: "Could not switch audio output" })).toBeVisible();
+  await expect(receiver).toHaveAttribute("data-test-sink", "");
+});
+
+test("a SIGINT clip also ducks the receiver listening in another tab", async ({ page, context }) => {
+  const clipTab = await context.newPage();
+  await mockSigintClip(clipTab);
+  await page.goto("/pmr");
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  const receiver = page.getByRole("region", activeBar).locator("audio[src]");
+  await expect(receiver).toHaveJSProperty("volume", 1);
+  await clipTab.goto("/sigint");
+  const clip = clipTab.locator('audio[controls][src^="blob:"]');
+  await clipTab.getByText("Test clip audio", { exact: false }).first().click();
+  await clip.evaluate((el: HTMLAudioElement) => el.play());
+  await expect(receiver).toHaveJSProperty("volume", 0.25);
+  await clipTab.close();
+  await expect(receiver).toHaveJSProperty("volume", 1);
+});
+
+async function mockSigintClip(page: Page) {
+  const id = "audio-controls-fixture";
+  const wav = Buffer.from(encodeWavPcm16([Int16Array.from({ length: 64_000 }, (_, i) => Math.round(6000 * Math.sin(i / 4)))], 8000));
+  const item = {
+    id, module: "pmr", label: "Test clip audio", freqMhz: 446.00625, mode: "manual",
+    reason: "activity", status: "completed", startedAt: "2026-08-11T00:00:00.000Z",
+    endedAt: "2026-08-11T00:00:08.000Z", durationMs: 8000, reviewStatus: "pending", reviewPriority: "normal",
+    reviewNotes: "", audioCapture: { id: "fixture-wav", kind: "audio", format: "wav", relativePath: "clip.wav", url: `/fixtures/${id}.wav` },
+    rawIqCapture: null, locationLabel: null, cityName: null, countryName: null, transcriptPreview: null, morseSummary: null,
+    tagCount: 0, transcriptCount: 0, analysisJobCount: 0, rmsAvg: null, rmsPeak: null, rfPeak: null,
+    squelch: 0.01, lna: 16, vga: 20, audioGain: 1, demodMode: "fm", deviceLabel: "HackRF Simulator",
+    analysisSummary: { status: "none", confidence: null, updatedAt: null, rms: null, audioSeconds: null, voiceSeconds: null, topLabels: [] },
+  };
+  await page.route("**/api/sigint/captures?**", (route) => route.fulfill({ json: {
+    items: [item], counts: { total: 1, pending: 1, withAudio: 1 }, pagination: { hasMore: false }, filterOptions: emptySigintFilterOptions(),
+  } }));
+  await page.route(`**/api/sigint/captures/${id}`, (route) => route.fulfill({ json: {
+    ...item, tags: [], transcripts: [], analysisJobs: [],
+  } }));
+  await page.route(`**/fixtures/${id}.wav`, (route) => route.fulfill({ contentType: "audio/wav", body: wav }));
+  return wav;
+}
+
+test("playing SIGINT ducks RX only while the original WAV is playing", async ({ page }) => {
+  const wav = await mockSigintClip(page);
+  await page.goto("/pmr");
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  const bar = page.getByRole("region", activeBar);
+  const volume = bar.getByRole("slider", { name: "Receiver volume" });
+  const receiver = bar.locator("audio[src]");
+  await volume.fill("0.8");
+  await expect(receiver).toHaveJSProperty("volume", 0.8);
+  await page.locator('nav a[href="/sigint"]').click();
+  const clip = page.locator('audio[controls][src^="blob:"]');
+  const play = () => clip.evaluate((el: HTMLAudioElement) => el.play());
+  await expect(clip).toHaveJSProperty("paused", true);
+  await expect(receiver).toHaveJSProperty("volume", 0.8);
+  await play();
+  await expect.poll(() => receiver.evaluate((el: HTMLAudioElement) => el.volume)).toBeCloseTo(0.2);
+  await volume.fill("0.4");
+  await expect.poll(() => receiver.evaluate((el: HTMLAudioElement) => el.volume)).toBeCloseTo(0.1);
+  await clip.evaluate((el: HTMLAudioElement) => el.pause());
+  await expect(receiver).toHaveJSProperty("volume", 0.4);
+  await play();
+  await expect.poll(() => receiver.evaluate((el: HTMLAudioElement) => el.volume)).toBeCloseTo(0.1);
+  await clip.evaluate((el: HTMLAudioElement) => { el.currentTime = el.duration; });
+  await expect(clip).toHaveJSProperty("ended", true);
+  await expect(receiver).toHaveJSProperty("volume", 0.4);
+  await clip.evaluate((el: HTMLAudioElement) => { el.currentTime = 0; });
+  await play();
+  await expect.poll(() => receiver.evaluate((el: HTMLAudioElement) => el.volume)).toBeCloseTo(0.1);
+  await clip.dispatchEvent("error");
+  await expect(receiver).toHaveJSProperty("volume", 0.4);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download WAV" }).click()]);
+  expect(await readFile(await download.path())).toEqual(wav);
+  await clip.evaluate((el: HTMLAudioElement) => el.pause());
+  await play();
+  await expect.poll(() => receiver.evaluate((el: HTMLAudioElement) => el.volume)).toBeCloseTo(0.1);
+  await bar.getByRole("button", { name: "Mute receiver", exact: true }).click();
+  await page.locator('nav a[href="/settings"]').click();
+  await expect(page).toHaveURL(/settings$/);
+  await expect(clip).toHaveCount(0);
+  await expect(receiver).toHaveJSProperty("volume", 0.4);
+  await expect(receiver).toHaveJSProperty("muted", true);
 });

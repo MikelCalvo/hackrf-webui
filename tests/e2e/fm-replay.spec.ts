@@ -71,8 +71,9 @@ async function tuneFm(page: Page, freq: string): Promise<void> {
   await page.getByLabel("Tune FM frequency").click();
 }
 
-test.beforeEach(async ({ page, request }) => {
-  await page.addInitScript(() => {
+test.beforeEach(async ({ context, baseURL, request }) => {
+  await context.route(/^https?:\/\//, (route) => new URL(route.request().url()).origin === baseURL ? route.fallback() : route.abort());
+  await context.addInitScript(() => {
     localStorage.setItem("hackrf-webui.location.v2", JSON.stringify({
       version: 2, configured: true, sourceMode: "catalog", gpsdFallbackMode: "catalog",
       catalogScope: { regionId: "europe", regionName: "Europe", countryId: "spain", countryCode: "ES",
@@ -217,11 +218,18 @@ test("FM replay rewinds, pauses, saves a clip and returns to live without touchi
   await expect.poll(async () => Number(await position.getAttribute("min"))).toBeGreaterThanOrEqual(-30);
   expect(await page.evaluate(() => localStorage.getItem("hackrf-webui.fm-replay.v1"))).toContain('"seconds":30');
 
+  await bar.getByRole("button", { name: "Audio settings" }).click();
+  await bar.getByLabel("Equalizer").selectOption("voice");
+  await bar.getByRole("slider", { name: "Receiver volume" }).fill("0.15");
+  await expect.poll(async () => (await heard(page)).rms).toBeLessThan(0.08);
   await replay.getByRole("button", { name: "Save clip" }).click();
   await replay.getByRole("spinbutton", { name: "Start" }).fill("30");
   const [whole] = await Promise.all([page.waitForEvent("download"), replay.getByText("Download WAV").click()]);
   const full = await readFile(await whole.path());
   expect(full.length).toBe(44 + 30 * full.readUInt32LE(28));
+  const fullSamples = new Int16Array(full.buffer, full.byteOffset + 44, (full.length - 44) / 2);
+  expect(Math.sqrt(fullSamples.reduce((sum, sample) => sum + (sample / 32768) ** 2, 0) / fullSamples.length)).toBeGreaterThan(0.25);
+  await bar.getByRole("button", { name: "Audio settings" }).click();
 
   // The controls follow the listener to other pages.
   await page.locator('nav a[href="/settings"]').click();
@@ -241,6 +249,54 @@ test("FM replay rewinds, pauses, saves a clip and returns to live without touchi
   await expect(bar).toHaveCount(0);
 });
 
+test("only the selected tab is audible without resetting FM replay", async ({ page, context, request }) => {
+  const broadcast = execFileSync("ffmpeg", ["-v", "error", "-i", "pipe:0", "-ar", "48000", "-f", "mp3",
+    "-b:a", "128k", "-flush_packets", "1", "pipe:1"], { input: chirpWav(45) });
+  await context.route("**/api/radio/sessions/*/audio*", (route) =>
+    route.fulfill({ contentType: "audio/mpeg", body: broadcast }));
+  await page.goto("/fm");
+  await tuneFm(page, "99.9");
+  const bar = page.getByRole("region", { name: "Active receiver" });
+  const replay = bar.getByRole("group", { name: "FM replay" });
+  const position = replay.getByRole("slider");
+  const audio = await bar.locator("audio").elementHandle();
+  await expect.poll(async () => Number(await position.getAttribute("min"))).toBeLessThan(-2);
+  await position.fill("-2");
+  await expect(replay.getByRole("status")).toHaveText("−0:02");
+  await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
+  const second = await context.newPage();
+  await second.goto("/fm");
+  const remote = second.getByRole("region", { name: "Active receiver" });
+  await remote.getByRole("button", { name: "Resume receiver audio" }).click();
+  await expect(remote.getByRole("group", { name: "FM replay" })).toBeVisible();
+  await expect.poll(async () => (await heard(second)).rms).toBeGreaterThan(0.05);
+  await expect.poll(async () => (await heard(page)).rms).toBeLessThan(0.001);
+  await expect(replay.getByRole("status")).toHaveText("−0:02");
+  const changes: string[] = [];
+  page.on("request", (req) => { if (req.url().includes(endpoint) && req.method() !== "GET") changes.push(req.method()); });
+  const [{ id }] = (await (await request.get(endpoint)).json()).sessions;
+  await page.locator('nav a[href="/settings"]').click();
+  await expect(page).toHaveURL(/settings$/);
+  await bar.getByRole("button", { name: "Listen in this tab" }).click();
+  await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
+  await expect.poll(async () => (await heard(second)).rms).toBeLessThan(0.001);
+  expect(await audio!.evaluate((el) => el.isConnected && !(el as HTMLAudioElement).paused)).toBe(true);
+  await expect(replay.getByRole("status")).toHaveText("−0:02");
+  expect((await (await request.get(endpoint)).json()).sessions[0].id).toBe(id);
+  expect(changes).toEqual([]);
+  await page.locator('nav a[href="/fm"]').click();
+  await tuneFm(page, "100.5");
+  await expect(page).toHaveTitle(/100\.5 MHz.*HackRF WebUI/);
+  await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
+  const [retuned] = (await (await request.get(endpoint)).json()).sessions;
+  expect(retuned).toMatchObject({ id, activeStation: { freqMhz: 100.5 } });
+  await expect(remote).toContainText("100.5 MHz");
+  await expect(remote.getByRole("group", { name: "FM replay" })).toBeVisible();
+  await expect.poll(async () => (await heard(second)).rms).toBeLessThan(0.001);
+  await expect(bar.locator("audio")).toHaveCount(1);
+  await expect(remote.locator("audio")).toHaveCount(1);
+});
+
 test("FM restores live sound and reports the rejected target before a retry", async ({ page, request }) => {
   const broadcast = execFileSync("ffmpeg", ["-v", "error", "-i", "pipe:0", "-ar", "48000", "-f", "mp3",
     "-b:a", "128k", "-flush_packets", "1", "pipe:1"], { input: chirpWav(20) });
@@ -248,7 +304,7 @@ test("FM restores live sound and reports the rejected target before a retry", as
     route.fulfill({ status: 200, contentType: "audio/mpeg", body: broadcast }));
   // The simulator always accepts tuning. Isolate a rejected PATCH at the browser
   // boundary; fm-retune.test.ts drives the actual RETUNE_FAILED telemetry parser.
-  await page.addInitScript(() => {
+  await page.context().addInitScript(() => {
     const NativeSource = window.EventSource;
     window.EventSource = class extends NativeSource {
       constructor(url: string | URL, options?: EventSourceInit) {
@@ -268,6 +324,12 @@ test("FM restores live sound and reports the rejected target before a retry", as
   const replay = bar.getByRole("group", { name: "FM replay" });
   await expect(replay).toBeVisible();
   await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
+  // Use two real documents on the same origin. Only the retune feed is injected.
+  const peer = await page.context().newPage();
+  await peer.goto("/fm");
+  const otherBar = peer.getByRole("region", { name: "Active receiver" });
+  await expect(otherBar).toContainText("99.9 MHz");
+  await expect(otherBar.locator("audio[src]")).toHaveCount(0);
   const [original] = (await (await request.get(endpoint)).json()).sessions;
   const url = `${endpoint}/${original.id}`;
   await page.route(`**${url}`, (route) => route.fulfill({ json: {
@@ -285,15 +347,18 @@ test("FM restores live sound and reports the rejected target before a retry", as
   const timeout = "FM tuning was not confirmed. Select the station again to retry or stop the receiver.";
   const receive = (offset: number, patch: Record<string, unknown>, error?: string) => {
     const snapshot = { ...original, ...patch, updatedAt: new Date(clock + offset).toISOString() };
-    return page.evaluate((detail) => window.dispatchEvent(new CustomEvent("receiver-test", { detail })),
-      error ? { type: "session-error", data: JSON.stringify({ type: "session-error", sessionId: original.id, message: error, snapshot }) }
-        : { type: "snapshot", data: JSON.stringify(snapshot) });
+    const detail = error
+      ? { type: "session-error", data: JSON.stringify({ type: "session-error", sessionId: original.id, message: error, snapshot }) }
+      : { type: "snapshot", data: JSON.stringify(snapshot) };
+    return Promise.all([page, peer].map((tab) => tab.evaluate((message) =>
+      window.dispatchEvent(new CustomEvent("receiver-test", { detail: message })), detail)));
   };
   await receive(11_000, { message }, message);
   await expect(bar).toContainText("99.9 MHz");
   await expect(replay.getByRole("status")).toHaveText("LIVE");
   await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
   await expect(page.getByRole("alert").filter({ hasText: message })).toBeVisible();
+  await expect(peer.getByRole("alert").filter({ hasText: message })).toBeVisible();
   await receive(12_000, { message: "Still on air." });
   await expect(page.getByText(message)).toBeVisible();
   await receive(13_000, { state: "tuning", pendingStation: target });
@@ -301,10 +366,15 @@ test("FM restores live sound and reports the rejected target before a retry", as
   await expect.soft(page.getByText(message)).toHaveCount(0, { timeout: 1000 });
   await receive(14_000, { state: "error", lastError: timeout, audioAvailable: false, pendingStation: target }, timeout);
   await expect(page.getByRole("alert").filter({ hasText: timeout })).toBeVisible();
+  await expect(peer.getByRole("alert").filter({ hasText: timeout })).toBeVisible();
   await expect(page.getByText(message)).toHaveCount(0);
   await receive(15_000, { activeStation: target });
   await expect(replay.getByRole("status")).toHaveText("LIVE");
   await expect(page.getByText(timeout)).toHaveCount(0);
+  await expect(peer.getByText(timeout)).toHaveCount(0);
+  await expect(peer.getByText(message)).toHaveCount(0);
+  await expect(otherBar).toContainText("100.5 MHz");
+  await expect(otherBar.locator("audio[src]")).toHaveCount(0);
   await expect(page.getByText(message)).toHaveCount(0);
   await receive(11_000, { message }, message); // A stale event cannot restore the old alert.
   await receive(16_000, { activeStation: target });

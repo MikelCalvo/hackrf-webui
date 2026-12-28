@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { useCapturePlayback } from "@/components/receiver-audio-focus";
 
 import { apiFetch } from "@/lib/api-client";
 
@@ -15,47 +17,50 @@ type AuthenticatedCaptureAudioProps = {
 };
 
 export function AuthenticatedCaptureAudio({ className, file, preload = "metadata" }: AuthenticatedCaptureAudioProps) {
-  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
+  const track = useCapturePlayback();
+  const clip = useRef(Symbol("capture playback"));
+  const player = useRef<HTMLAudioElement>(null);
+  const [loaded, setLoaded] = useState<{ file: string; url: string } | null>(null);
+  const [failedFile, setFailedFile] = useState<string | null>(null);
+  const sourceUrl = loaded?.file === file.url ? loaded.url : null;
+  useEffect(() => {
+    const audio = player.current;
+    const token = clip.current;
+    return () => { audio?.pause(); track?.(token, false); };
+  }, [sourceUrl, track]);
   useEffect(() => {
     const controller = new AbortController();
     let objectUrl: string | null = null;
-    setLoading(true);
+    setFailedFile(null);
 
     void apiFetch(file.url, { signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Capture download failed with HTTP ${response.status}.`);
-        }
-        objectUrl = URL.createObjectURL(await response.blob());
-        setSourceUrl(objectUrl);
+        if (!response.ok) throw new Error(`Capture download failed with HTTP ${response.status}.`);
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setLoaded({ file: file.url, url: objectUrl });
       })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return;
-        }
-        setSourceUrl(null);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedFile(file.url);
       });
 
     return () => {
       controller.abort();
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [file.url]);
 
   if (!sourceUrl) {
-    return loading ? <p className="text-xs text-[var(--muted)]">Loading protected audio…</p> : null;
+    return <p className="text-xs text-[var(--muted)]">{failedFile === file.url ? "Capture audio unavailable." : "Loading protected audio…"}</p>;
   }
-
-  return <audio className={className} controls preload={preload} src={sourceUrl} />;
+  const quiet = () => track?.(clip.current, false);
+  return <audio key={sourceUrl} ref={player} className={className} controls preload={preload} src={sourceUrl}
+    onPlaying={(event) => track?.(clip.current, !event.currentTarget.muted && event.currentTarget.volume > 0)}
+    onVolumeChange={(event) => {
+      const audio = event.currentTarget;
+      track?.(clip.current, !audio.muted && audio.volume > 0 && !audio.paused && !audio.ended && !audio.error && audio.readyState >= 3);
+    }} onPause={quiet} onEnded={quiet} onError={quiet} onEmptied={quiet} onWaiting={quiet} />;
 }
 
 type CaptureFileButtonProps = {
@@ -71,7 +76,6 @@ export function CaptureFileButton({ children, className, file }: CaptureFileButt
     if (downloading) {
       return;
     }
-
     setDownloading(true);
     try {
       const response = await apiFetch(file.url);

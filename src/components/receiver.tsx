@@ -5,6 +5,11 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { attachFmStream } from "@/lib/fm-live";
 import { FmReplay, useFmReplay } from "@/components/fm-replay";
 import { RadioIcon } from "@/components/radio-icon";
+import { CapturePlayback, useCaptureDucking, useReceiverAudioFocus } from "@/components/receiver-audio-focus";
+import { useReceiverSink } from "@/components/receiver-audio-sink";
+import { useReceiverMediaSession } from "@/components/receiver-media-session";
+import { LISTENING_PREFS_KEY, listeningOutput, listeningPreference, parseListeningPreferences, type ListeningPreference, type ListeningPreferences } from "@/lib/receiver-audio";
+import "./receiver-audio.css";
 import { appendApiToken } from "@/lib/api-client";
 import { formatRadioSessionAudioUrl } from "@/lib/narrowband";
 import { APP_MODULES, getAppModulePath } from "@/lib/modules";
@@ -78,9 +83,15 @@ function SwitchDialog({ request, finish }: { request: SwitchRequest; finish: (ok
 }
 
 /** A single player stays mounted across navigation. Never start a second RF stream to resume audio. */
-function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; listen: boolean }) {
-  const { stop, offline, muted, setMuted } = useReceiver();
-  const [volume, setVolume] = useState(1);
+function ReceiverBar({ session, listen, ownsOutput, claimOutput, ducked, preference, changePreference }: {
+  session: RadioSessionSnapshot; listen: boolean; ownsOutput: boolean; claimOutput: () => void; ducked: boolean;
+  preference: ListeningPreference; changePreference: (patch: Partial<ListeningPreference>) => void;
+}) {
+  const { stop, offline, setMuted } = useReceiver();
+  const { volume, muted, eq } = preference;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const [mediaPaused, setMediaPaused] = useState(false);
   const [resume, setResume] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [stopping, setStopping] = useState(false);
@@ -93,9 +104,42 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
   const [joined, setJoined] = useState<string | null>(null);
   const enabled = listen || joined === session.id;
   // A new element flushes browser-decoded audio on retune; the RF session stays put.
-  const station = session.kind === "fm" && enabled && source && session.activeStation && !session.pendingStation
+  const isFm = session.kind === "fm";
+  const station = isFm && enabled && source && session.activeStation && !session.pendingStation
     ? `${session.id}:${session.streamId}:${session.activeStation.freqMhz}:${attempt}` : null;
-  const { audio, replay } = useFmReplay(station, volume, muted);
+  const playerKey = station ?? `native:${session.id}:${attempt}`;
+  const output = listeningOutput(volume, muted || mediaPaused, ducked, ownsOutput);
+  // Native scanning can briefly lose the stream without replacing its media
+  // element; keep the already-routed output graph alive through those gaps.
+  const { audio, replay, context } = useFmReplay(playerKey, isFm, enabled && (!isFm || !!station), output.volume, output.muted, eq);
+  const sink = useReceiverSink(audio, context, playerKey);
+  const resumeAudio = useCallback(() => {
+    claimOutput();
+    setMediaPaused(false);
+    if (!enabled) setJoined(session.id);
+    else if (source && resume) setAttempt((value) => value + 1);
+  }, [claimOutput, enabled, resume, session.id, source]);
+  const confirmed = isFm ? session.activeStation : "activeChannel" in session ? session.activeChannel : null;
+  const confirmedLabel = confirmed && ("name" in confirmed ? confirmed.name : confirmed.label);
+  const title = confirmed ? [...new Set([confirmedLabel, `${confirmed.freqMhz} MHz`].filter(Boolean))].join(" · ") : moduleName(session.module);
+  const mediaSupported = useReceiverMediaSession(title, ownsOutput && enabled && !!source && (!isFm || !!station),
+    replay, mediaPaused || muted, setMediaPaused, resumeAudio);
+  const [capabilities, setCapabilities] = useState({ fm: false, native: false });
+  useEffect(() => {
+    const supported = typeof window.AudioContext === "function";
+    setCapabilities({ native: supported, fm: supported && window.isSecureContext && typeof window.AudioWorkletNode === "function" });
+  }, []);
+  const eqSupported = isFm ? capabilities.fm : capabilities.native;
+  useEffect(() => {
+    const original = document.title;
+    const next = `${title} · HackRF WebUI`;
+    const apply = () => { if (document.title !== next) document.title = next; };
+    apply();
+    // Next can replace the title element on client navigation without remounting RX.
+    const observer = new MutationObserver(apply);
+    observer.observe(document.head, { subtree: true, childList: true, characterData: true });
+    return () => { observer.disconnect(); if (document.title === next) document.title = original; };
+  }, [title]);
   useEffect(() => {
     const player = audio.current!;
     setResume(false);
@@ -116,11 +160,19 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
   useEffect(() => {
     setFailure("");
     setStopping(false);
+    setMediaPaused(false);
+    setSettingsOpen(false);
   }, [session.id]);
+  const audioModule = session.kind !== "ais" && session.kind !== "adsb";
+  const listenHere = enabled && !ownsOutput;
+  const showListen = audioModule && (!enabled || resume || listenHere || mediaPaused);
+  const listenLabel = listenHere ? "Listen in this tab" : "Resume receiver audio";
   const state = offline ? "Reconnecting" : scanning && session.state === "monitoring" ? "Scanning" : session.state;
   const name = moduleName(session.module);
   return (
-    <section aria-label="Active receiver" className="rx-bar">
+    <section aria-label="Active receiver" className="rx-bar" onKeyDown={(event) => {
+      if (event.key === "Escape" && settingsOpen) { setSettingsOpen(false); settingsButton.current?.focus(); }
+    }}>
       <Link href={getAppModulePath(session.module)} title={`Return to ${name}`} className="rx-station">
         <span className="rx-id">RX · {name}</span>
         <strong className="font-mono tabular-nums">{freq ? `${Number(freq.toFixed(6))} MHz` : "Tuning…"}</strong>
@@ -129,19 +181,24 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
       <span className="rx-state" data-state={state} title={session.lastError ?? session.message}>
         {recording && <b className="mr-2 text-rose-300">REC</b>}{state}
       </span>
-      <audio key={station ?? "native"} ref={audio} preload="none" onError={() => setResume(true)} onEnded={() => setResume(true)} />
+      <audio key={playerKey} ref={audio} preload="none" onError={() => setResume(true)} onEnded={() => setResume(true)} />
       {station && replay && freq && <FmReplay key={`replay:${station}`} node={replay} frequency={freq} />}
-      {session.kind !== "ais" && session.kind !== "adsb" && (
+      {audioModule && (
         <div className="rx-sound">
-          {(!enabled || resume) && <button type="button" aria-label="Resume receiver audio" title="Resume audio" onClick={() => {
-            setJoined(session.id);
-            if (source && enabled) setAttempt((value) => value + 1);
-          }}><RadioIcon name="play" /></button>}
+          {showListen && <button type="button" aria-label={listenLabel} title={listenLabel} onClick={resumeAudio}>
+            <RadioIcon name="play" />
+          </button>}
           <button type="button" aria-label={muted ? "Unmute receiver" : "Mute receiver"} onClick={() => setMuted(!muted)}>
-            <RadioIcon name={muted || !volume ? "muted" : "speaker"} />
+            <RadioIcon name={output.muted || !volume ? "muted" : "speaker"} />
           </button>
           <input aria-label="Receiver volume" className="rf-slider" type="range" min={0} max={1} step={0.01} value={volume}
-            onChange={(event) => { setVolume(event.target.valueAsNumber); setMuted(false); }} />
+            onChange={(event) => changePreference({ volume: event.target.valueAsNumber })} />
+          <button type="button" ref={settingsButton} aria-label="Audio settings" title="Audio settings" aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen(!settingsOpen)}>
+            <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+              <path d="M4 6h7m4 0h5M4 12h3m4 0h9M4 18h10m4 0h2M11 4v4M7 10v4m7 2v4" />
+            </svg>
+          </button>
         </div>
       )}
       <button type="button" aria-label="Stop receiver" className="rx-stop" disabled={stopping} onClick={async () => {
@@ -150,6 +207,28 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
         catch { setFailure("Stop failed. Retry."); }
         finally { setStopping(false); }
       }}><RadioIcon name="stop" />{stopping ? "Stopping…" : "Stop"}</button>
+      {audioModule && settingsOpen && <div role="group" aria-label="Receiver audio settings" className="rx-audio-settings">
+        <label>Equalizer <select value={eq} disabled={!eqSupported}
+          onChange={(event) => changePreference({ eq: event.target.value as ListeningPreference["eq"] })}>
+          <option value="flat">Flat</option><option value="voice">Voice</option><option value="music">Music</option>
+        </select></label>
+        {sink.supported && sink.outputs.length > 0 && <label>Audio output <select disabled={sink.busy}
+          value={sink.device?.deviceId ?? ""} onChange={(event) => void sink.choose(sink.outputs.find((item) => item.deviceId === event.target.value) ?? null)}>
+          <option value="">System default</option>
+          {sink.outputs.map((item, index) => <option key={item.deviceId} value={item.deviceId}>{item.label || `Output ${index + 1}`}</option>)}
+        </select></label>}
+        {sink.supported && sink.picker && <button type="button" disabled={sink.busy} onClick={() => void sink.choose("picker")}>Choose audio output</button>}
+        {sink.device && <button type="button" disabled={sink.busy || !sink.supported} onClick={() => void sink.choose(null)}>Use system default</button>}
+        <span className="rx-audio-status" role="status">{[
+          !ownsOutput && "Listening is off in this tab",
+          ducked && "Receiver lowered while a clip plays",
+          (!eqSupported || (isFm && resume)) && "Equalizer unavailable",
+          isFm && !capabilities.fm && "FM replay unavailable",
+          (!sink.supported || (!sink.picker && !sink.outputs.length)) && "Output selection unavailable; using the system default",
+          !mediaSupported && "System media controls unavailable",
+          sink.error,
+        ].filter(Boolean).join(" · ")}</span>
+      </div>}
       {failure && <span role="alert" className="text-rose-200">{failure}</span>}
     </section>
   );
@@ -170,7 +249,27 @@ function receiverView(previous: ReceiverView, session: RadioSessionSnapshot | nu
 export function ReceiverProvider({ children }: { children: ReactNode }) {
   const [{ session, rejection }, setView] = useState<ReceiverView>({ session: null, rejection: "" });
   const [offline, setOffline] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [preferences, setPreferences] = useState<ListeningPreferences>({});
+  const preferencesRef = useRef<ListeningPreferences>({});
+  const preference = listeningPreference(preferences, session?.module);
+  const activeModule = session?.module;
+  useEffect(() => {
+    try { preferencesRef.current = parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY)); }
+    catch { /* Listening still works without storage. */ }
+    setPreferences(preferencesRef.current);
+  }, []);
+  const changePreference = useCallback((patch: Partial<ListeningPreference>) => {
+    if (!activeModule) return;
+    let stored: ListeningPreferences = {};
+    try { stored = parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY)); } catch { /* Optional storage. */ }
+    const next = { ...stored, ...preferencesRef.current, [activeModule]: { ...listeningPreference(preferencesRef.current, activeModule), ...patch } };
+    preferencesRef.current = next;
+    setPreferences(next);
+    try { localStorage.setItem(LISTENING_PREFS_KEY, JSON.stringify(next)); } catch { /* Optional storage. */ }
+  }, [activeModule]);
+  const setMuted = useCallback((muted: boolean) => changePreference({ muted }), [changePreference]);
+  const { ownsOutput, claimOutput, release } = useReceiverAudioFocus();
+  const { ducked, trackCapture } = useCaptureDucking();
   const [localId, setLocalId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState<SwitchRequest | null>(null);
@@ -178,6 +277,9 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   const listeners = useRef(new Set<SessionListener>());
   const generation = useRef(0);
   const id = session?.id;
+  useEffect(() => {
+    if (!session || session.kind === "ais" || session.kind === "adsb") release();
+  }, [session, release]);
   const subscribe = useCallback((listener: SessionListener) => {
     const all = listeners.current;
     all.add(listener);
@@ -248,6 +350,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
         ? await updateRadioSession(owner.id, { controls: request.controls, station: request.station })
         : await createRadioSession(request, owner?.id ?? "idle");
       generation.current++;
+      if (next.kind !== "ais" && next.kind !== "adsb") claimOutput(!retuneFm);
       setView({ session: next, rejection: "" });
       setLocalId(next.id);
       setOffline(false);
@@ -259,7 +362,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
     } finally {
       starting.current = false;
     }
-  }, [refresh]);
+  }, [refresh, claimOutput]);
   const stop = useCallback(async (target: string) => {
     try {
       await stopRadioSession(target);
@@ -271,8 +374,9 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
   const tuningError = session?.kind === "fm" && session.state === "error" && session.pendingStation ? session.lastError : null;
   return (
-    <ReceiverContext.Provider value={{ session, offline, muted, setMuted, refresh, start, stop, subscribe }}>
-      {session && <ReceiverBar session={session} listen={session.id === localId} />}
+    <ReceiverContext.Provider value={{ session, offline, muted: preference.muted, setMuted, refresh, start, stop, subscribe }}>
+      {session && <ReceiverBar session={session} listen={session.id === localId} ownsOutput={ownsOutput}
+        claimOutput={claimOutput} ducked={ducked} preference={preference} changePreference={changePreference} />}
       {tuningError ? (
         <div role="alert" className="shrink-0 bg-rose-950 px-4 py-2 text-sm text-rose-100">{tuningError}</div>
       ) : (notice || rejection) && (
@@ -284,7 +388,7 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
           }}>Dismiss</button>
         </div>
       )}
-      {children}
+      <CapturePlayback.Provider value={trackCapture}>{children}</CapturePlayback.Provider>
       {pending && <SwitchDialog request={pending} finish={(ok) => { setPending(null); pending.resolve(ok); }} />}
     </ReceiverContext.Provider>
   );

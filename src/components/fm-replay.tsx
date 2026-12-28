@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { RadioIcon } from "@/components/radio-icon";
+import { createListeningOutput, type Equalizer } from "@/lib/receiver-audio";
 import {
   clipFileName, encodeWavPcm16, FM_REPLAY_DEFAULT_SECONDS, FM_REPLAY_OPTIONS,
   FM_REPLAY_STORAGE_KEY, formatClock, formatReplayOffset, parseReplayPreference, type ReplayStatus,
@@ -13,52 +14,59 @@ function preference() {
   catch { return FM_REPLAY_DEFAULT_SECONDS; }
 }
 
-/** Attach only after loading the worklet. A failed load leaves the native player intact. */
-export function useFmReplay(station: string | null, volume: number, muted: boolean) {
+/** For FM, attach only after loading the worklet. A failed load leaves native audio intact. */
+export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, volume: number, muted: boolean, eq: Equalizer) {
   const audio = useRef<HTMLAudioElement>(null);
-  const [node, setNode] = useState<AudioWorkletNode | null>(null);
-  const gain = useRef<GainNode | null>(null);
-  const level = useRef(1);
+  const [graph, setGraph] = useState<{ key: string; context: AudioContext; replay: AudioWorkletNode | null } | null>(null);
+  const output = useRef<ReturnType<typeof createListeningOutput> | null>(null);
+  const settings = useRef({ volume, muted, eq });
   useEffect(() => {
     const player = audio.current!;
-    level.current = muted ? 0 : volume;
-    if (gain.current) gain.current.gain.value = level.current;
+    settings.current = { volume, muted, eq };
+    if (output.current) output.current.apply(muted ? 0 : volume, eq);
     else {
       player.volume = volume;
       player.muted = muted;
     }
-  }, [volume, muted, station, audio]);
+  }, [volume, muted, eq, playerKey, enabled]);
 
+  // Avoid rerouting native radio if it is flat. Once routed, keep the same
+  // graph until the element is replaced (a MediaElementSource cannot be undone).
+  const route = fm || eq !== "flat" || graph?.key === playerKey;
   useEffect(() => {
     const player = audio.current!;
-    if (!station || !window.isSecureContext || !window.AudioContext || !window.AudioWorkletNode) return;
+    if (!enabled || !route || !window.AudioContext) return;
+    const canReplay = fm && window.isSecureContext && !!window.AudioWorkletNode;
+    if (fm && !canReplay) return;
     let context: AudioContext;
-    try { context = new AudioContext({ sampleRate: 48000, latencyHint: "playback" }); }
+    try { context = new AudioContext(fm ? { sampleRate: 48000, latencyHint: "playback" } : { latencyHint: "playback" }); }
     catch { return; }
     let disposed = false;
     let processor: AudioWorkletNode | undefined;
     const attach = async () => {
       try {
-        await context.audioWorklet.addModule("/fm-replay.js");
+        if (canReplay) await context.audioWorklet.addModule("/fm-replay.js");
         if (disposed || context.state !== "running") return;
-        processor = new AudioWorkletNode(context, "fm-replay", {
+        if (canReplay) processor = new AudioWorkletNode(context, "fm-replay", {
           outputChannelCount: [1], processorOptions: { seconds: preference() },
         });
-        const output = context.createGain();
-        output.gain.value = level.current;
-        processor.connect(output).connect(context.destination);
+        const stage = createListeningOutput(context);
+        const { volume, muted, eq } = settings.current;
+        stage.apply(muted ? 0 : volume, eq);
+        processor?.connect(stage.input);
         const source = context.createMediaElementSource(player);
-        source.connect(processor);
-        gain.current = output;
-        // Mute and volume belong AFTER the ring: never record a volume change.
+        source.connect(processor ?? stage.input);
+        output.current = stage;
+        // The element must feed the FM ring at full level. EQ, ducking and tab
+        // coordination affect only output; exported samples bypass them all.
         player.volume = 1;
         player.muted = false;
-        processor.onprocessorerror = () => {
+        if (processor) processor.onprocessorerror = () => {
           source.disconnect();
-          source.connect(output);
-          setNode(null);
+          source.connect(stage.input);
+          setGraph({ key: playerKey, context, replay: null });
         };
-        setNode(processor);
+        setGraph({ key: playerKey, context, replay: processor ?? null });
       } catch {
         if (!disposed) void context.close();
       }
@@ -77,12 +85,13 @@ export function useFmReplay(station: string | null, volume: number, muted: boole
         processor.port.close();
         processor.disconnect();
       }
-      gain.current = null;
-      setNode(null);
+      output.current = null;
+      setGraph(null);
       if (context.state !== "closed") void context.close();
     };
-  }, [audio, station]);
-  return { audio, replay: node };
+  }, [playerKey, fm, enabled, route]);
+  const active = graph?.key === playerKey ? graph : null;
+  return { audio, replay: active?.replay ?? null, context: active?.context ?? null };
 }
 
 const empty: ReplayStatus = { available: 0, behind: 0, written: 0, capacity: 0, live: true, paused: false };
