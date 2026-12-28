@@ -163,6 +163,7 @@ test("shows synchronized live fields without changing the catalog or receiver", 
   await expect(status(page)).toContainText("Decoded");
   await expect(detailsButton(page)).toContainText("AIR ONE");
   await expect(detailsButton(page)).toHaveAccessibleDescription("AIR ONE");
+  expect(feed.connections, "RDS shares the receiver session event stream").toBe(1);
   await expect(page.getByLabel("FM stations", { exact: true })).not.toContainText("AIR ONE");
   await detailsButton(page).focus();
   await expect(detailsButton(page)).toBeFocused();
