@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { estimateFmQuality, validGainProfile, type FmQuality, type GainProfile } from "@/lib/reception-quality";
+import { useEffect, useMemo, useState } from "react";
+import { fmReception, validGainProfile, type FmQuality, type GainProfile } from "@/lib/reception-quality";
 import type { AudioControls } from "@/lib/radio";
 import type { FmSessionSnapshot } from "@/lib/radio-session";
 
@@ -15,7 +15,7 @@ function readProfiles(): GainProfile[] {
 
 // Snapshot age uses server time. A local watchdog expires the last reading
 // even if no more SSE messages arrive or the browser clock differs.
-export function useFmQuality(session: FmSessionSnapshot | null) {
+export function useFmReception(session: FmSessionSnapshot | null) {
   const [expired, setExpired] = useState<string>();
   const stamp = session?.updatedAt;
   useEffect(() => {
@@ -23,8 +23,7 @@ export function useFmQuality(session: FmSessionSnapshot | null) {
     const timer = setTimeout(() => setExpired(stamp), 1500);
     return () => clearTimeout(timer);
   }, [stamp]);
-  if (!session?.activeStation || session.state !== "active" || session.pendingStation || session.seeking || expired === stamp) return null;
-  return estimateFmQuality(session.spectrum, session.telemetry, Math.round(session.activeStation.freqMhz * 1e6), Date.parse(session.updatedAt));
+  return useMemo(() => expired === stamp ? null : fmReception(session), [expired, session, stamp]);
 }
 
 const db = (value: number | null, unit: string) => value === null ? "—" : `${value.toFixed(1)} ${unit}`;

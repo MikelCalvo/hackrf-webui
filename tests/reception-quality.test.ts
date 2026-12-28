@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estimateFmQuality, findFmSignal, validGainProfile } from "@/lib/reception-quality";
+import { estimateFmQuality, findFmSignal, fmReception, validGainProfile } from "@/lib/reception-quality";
 import { createSimulatedSpectrumFrame } from "@/server/hackrf-simulator";
 import type { SpectrumFrame } from "@/lib/types";
 
@@ -31,6 +31,30 @@ test("never combine stale, incomplete or other-channel evidence", () => {
   assert.equal(estimateFmQuality(frame(0), level, freq + 100000, now), null);
   assert.equal(estimateFmQuality(frame(0), { ...level, updatedAt: new Date(now - 2000).toISOString() }, freq, now)?.levelDbfs, null);
   assert.equal(estimateFmQuality({ ...frame(0), bins: Array(128).fill(0) }, level, freq, now)?.noiseDb, null);
+});
+
+test("FM meter and plot require a fresh frame from the same confirmed station", () => {
+  const station = { id: "first", name: "Station", freqMhz: 99.9 };
+  const current = { activeStation: station, pendingStation: null, state: "active" as const,
+    streamId: "stream-1", spectrum: frame(0), telemetry: level, updatedAt };
+  const live = fmReception(current);
+  assert.equal(live?.feed?.frame, current.spectrum);
+  assert.equal(live?.feed?.stream?.freqHz, freq);
+  assert.equal(live?.streamId, current.streamId);
+  assert.equal(live?.quality?.noiseDb, -36);
+  for (const change of [{ pendingStation: station }, { seeking: 1 as const }, { streamId: null },
+    { state: "tuning" as const }, { state: "error" as const }, { activeStation: null },
+    { activeStation: { ...station, freqMhz: 100.5 } }]) {
+    assert.equal(fmReception({ ...current, ...change }), null);
+  }
+  for (const bad of [null, { ...frame(0), updatedAt: new Date(now - 1600).toISOString() },
+    { ...frame(0), bins: [0] }, { ...frame(0), updatedAt: "bad" }]) {
+    const view = fmReception({ ...current, spectrum: bad });
+    assert.equal(view?.feed, null);
+    assert.equal(view?.quality?.snrDb, null);
+    assert.equal(view?.quality?.levelDbfs, -20);
+  }
+  assert.equal(fmReception({ ...current, updatedAt: new Date(now + 1600).toISOString() }), null);
 });
 
 test("seek uses occupied bandwidth in fresh WFM frames, not a catalog, centre tail or offset-tuning spur", () => {

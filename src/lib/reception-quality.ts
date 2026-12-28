@@ -1,5 +1,6 @@
 import type { AudioControls } from "@/lib/radio";
-import type { SignalLevelTelemetry, SpectrumFrame } from "@/lib/types";
+import type { FmSessionSnapshot } from "@/lib/radio-session";
+import type { SignalLevelTelemetry, SpectrumFeedSnapshot, SpectrumFrame } from "@/lib/types";
 
 export type GainProfile = AudioControls & { name: string };
 export function validGainProfile(value: unknown): value is GainProfile {
@@ -16,12 +17,16 @@ function fresh(at: string, now: number) {
   return age >= 0 && age <= 1500;
 }
 
+function validFrame(frame: SpectrumFrame | null, hz: number, now: number): frame is SpectrumFrame {
+  return !!frame && frame.centerFreqHz === hz && fresh(frame.updatedAt, now)
+    && frame.bins.length >= 64 && Number.isFinite(frame.spanHz) && frame.spanHz >= 1_600_000
+    && frame.bins.every((v) => v >= 0 && v <= 1);
+}
+
 // The native WFM DFT is scaled relative to *this frame's* strongest bin,
 // not to dBm. Never use display-smoothed or auto-contrasted canvas values.
 function spectrum(frame: SpectrumFrame | null, hz: number, now: number) {
-  if (!frame || frame.centerFreqHz !== hz || !fresh(frame.updatedAt, now)
-    || frame.bins.length < 64 || !Number.isFinite(frame.spanHz) || frame.spanHz < 1_600_000
-    || !frame.bins.every((v) => v >= 0 && v <= 1)) return null;
+  if (!validFrame(frame, hz, now)) return null;
   const width = frame.spanHz / frame.bins.length;
   const bins = frame.bins.map((v, i) => ({ offset: (i - frame.bins.length / 2) * width, db: (v - 1) * 72 }));
   // Mask LO feedthrough from the +250 kHz WFM tuning offset.
@@ -51,6 +56,26 @@ export function estimateFmQuality(frame: SpectrumFrame | null, level: SignalLeve
 }
 
 export type FmQuality = NonNullable<ReturnType<typeof estimateFmQuality>>;
+
+export type FmReception = { streamId: string; quality: FmQuality; feed: SpectrumFeedSnapshot | null };
+
+// One confirmed snapshot drives both the meter and the plot. A live RF
+// level can outlast the last valid frame; never keep drawing that frame.
+export function fmReception(session: Pick<FmSessionSnapshot,
+  "state" | "streamId" | "activeStation" | "pendingStation" | "seeking" | "updatedAt" | "spectrum" | "telemetry"
+> | null): FmReception | null {
+  if (!session?.activeStation || !session.streamId || session.state !== "active" || session.pendingStation || session.seeking) return null;
+  const { activeStation, streamId, spectrum: frame, telemetry } = session;
+  const freqHz = Math.round(activeStation.freqMhz * 1e6);
+  const now = Date.parse(session.updatedAt);
+  const quality = estimateFmQuality(frame, telemetry, freqHz, now);
+  if (!quality) return null;
+  const feed: SpectrumFeedSnapshot | null = validFrame(frame, freqHz, now) ? {
+    frame, owner: "audio", state: "ready", message: "FM spectrum from the active receiver.",
+    stream: { demodMode: "wfm", freqHz, label: activeStation.name, phase: "running" },
+  } : null;
+  return { streamId, quality, feed };
+}
 
 /** Find the first persistent FM-width lobe in the requested direction. */
 export function findFmSignal(frames: SpectrumFrame[], hz: number, direction: 1 | -1, now: number, origin = hz): number | null {

@@ -164,6 +164,56 @@ test("wheel and drag use the dial step, not the current station list", async ({ 
   await expect(page.getByRole("button", { name: "Hide", exact: true })).toBeVisible();
 });
 
+test("FM spectrum follows the confirmed receiver, not an old independent poll, and expires with the feed", async ({ page, request }) => {
+  // Hold a valid previous spectrum at the legacy HTTP boundary after retuning.
+  await page.addInitScript(() => {
+    const Source = window.EventSource;
+    window.EventSource = class extends Source {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        if (String(url).includes("/api/radio/sessions/")) {
+          window.addEventListener("freeze-fm", () => this.close());
+        }
+      }
+    };
+  });
+  await page.goto("/fm");
+  const dial = page.getByLabel("Dial frequency in MHz");
+  const main = page.getByRole("main");
+  const meter = page.getByLabel("Live FM quality");
+  await dial.fill("99.9");
+  await dial.press("Enter");
+  await expect(meter).toContainText(/Floor\s*-?[\d.]+ dB rel/);
+  const stale = await (await request.get("/api/spectrum")).json();
+  expect(stale.frame.centerFreqHz).toBe(99_900_000);
+  let polls = 0;
+  await page.route("**/api/spectrum", (route) => {
+    polls++;
+    return route.fulfill({ json: stale });
+  });
+  await main.getByRole("button", { name: "Open", exact: true }).click();
+  const oldCenter = main.getByText("99.900 MHz", { exact: true }).first();
+  const newCenter = main.getByText("100.500 MHz", { exact: true }).first();
+  await expect(oldCenter).toBeVisible();
+  await dial.fill("100.5");
+  await dial.press("Enter");
+  await expect(dial).toHaveValue("100.50");
+  await expect(meter).toContainText(/Floor\s*-?[\d.]+ dB rel/);
+  await expect(newCenter).toBeVisible();
+  await expect(oldCenter).toHaveCount(0);
+  expect(polls).toBe(0);
+  // Stop both sources of session updates, without changing the radio.
+  await page.route("**/api/radio/sessions", (route) => route.abort());
+  await page.evaluate(() => window.dispatchEvent(new Event("freeze-fm")));
+  await expect(meter).toHaveCount(0);
+  await expect(newCenter).toHaveCount(0);
+  await expect(main.getByText(/Waiting for a fresh FM spectrum/)).toBeVisible();
+  await page.unroute("**/api/radio/sessions");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(newCenter).toBeVisible();
+  await expect(meter).toBeVisible();
+});
+
 test("loading replay cannot move the scale out from under the pointer", async ({ page }) => {
   let resume!: () => void;
   const gate = new Promise<void>((done) => { resume = done; });

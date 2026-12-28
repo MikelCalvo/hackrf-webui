@@ -38,6 +38,8 @@ The double arrows search for a persistent peak with occupied bandwidth in fresh 
 
 Send `PATCH /api/radio/sessions/{id}` with only `{"seek":1}` for up, `{"seek":-1}` for down or `{"seek":0}` to cancel. A search uses the current FM stream. The snapshot reports `seeking`, `seekMessage`, and the active and pending stations. Cancellation waits for a pending native reply before attempting to restore the starting frequency. A timeout does not undo cancellation. The receiver stays silent until the original station is confirmed, or you explicitly tune again. A cancelled result is never added to Recents.
 
+The meter and plot use the same confirmed FM session. The plot clears during tuning or search, when the frequency changes, and when fresh spectrum frames stop arriving. A fresh RF level can still appear without a spectrum.
+
 Read the meter below the spectrum controls while FM is active:
 
 - **RF** is filtered complex RMS in dBFS, referenced to 128 ADC counts. It is not antenna power in dBm.

@@ -27,10 +27,10 @@ const AIS_CENTER_SPUR_SUPPRESSION_WIDTH_HZ = 6_000;
 const AIS_SPECTRUM_SMOOTHING_RADIUS = 2;
 
 import { FmMeter } from "@/components/fm-reception";
-import type { FmQuality } from "@/lib/reception-quality";
+import type { FmReception } from "@/lib/reception-quality";
 
 type SpectrumDockProps = {
-  quality?: FmQuality | null;
+  reception?: FmReception | null;
   simulated?: boolean;
   moduleId: string;
   viewRangeHz?: { minFreqHz: number; maxFreqHz: number } | null;
@@ -1119,8 +1119,10 @@ export const SpectrumDock = memo(function SpectrumDock({
   expectedOwner = "audio",
   expectedDemodMode,
   markers = [],
-  quality, simulated,
+  reception, simulated,
 }: SpectrumDockProps) {
+  const quality = reception?.quality;
+  const followFm = profile === "wfm";
   const [prefs, setPrefs] = useState<SpectrumDockPrefs>(DEFAULT_PREFS);
   const [ready, setReady] = useState(false);
   const [snapshot, setSnapshot] = useState<SpectrumFeedSnapshot | null>(null);
@@ -1221,7 +1223,7 @@ export const SpectrumDock = memo(function SpectrumDock({
   }, [prefs.open]);
 
   useEffect(() => {
-    if (!ready || pageHidden || prefs.open) {
+    if (followFm || !ready || pageHidden || prefs.open) {
       return;
     }
 
@@ -1243,10 +1245,10 @@ export const SpectrumDock = memo(function SpectrumDock({
     return () => {
       cancelled = true;
     };
-  }, [moduleId, pageHidden, prefs.open, ready]);
+  }, [followFm, moduleId, pageHidden, prefs.open, ready]);
 
   useEffect(() => {
-    if (!ready || !prefs.open || pageHidden) {
+    if (followFm || !ready || !prefs.open || pageHidden) {
       return;
     }
 
@@ -1281,12 +1283,18 @@ export const SpectrumDock = memo(function SpectrumDock({
         window.clearTimeout(timeoutId);
       }
     };
-  }, [pageHidden, prefs.open, ready]);
+  }, [followFm, pageHidden, prefs.open, ready]);
 
+  // FM already receives the spectrum with the confirmed tuning state.
+  // An independent poll can lag a retune, including on the same stream.
   const compatibleSnapshot = useMemo(
-    () => sanitizeSnapshotForModule(snapshot, expectedOwner, expectedDemodMode),
-    [expectedDemodMode, expectedOwner, snapshot],
+    () => followFm ? reception?.feed ?? null : sanitizeSnapshotForModule(snapshot, expectedOwner, expectedDemodMode),
+    [expectedDemodMode, expectedOwner, followFm, reception, snapshot],
   );
+  const fmSource = followFm ? `${reception?.streamId}:${compatibleSnapshot?.frame?.centerFreqHz}` : null;
+  const feedMessage = followFm
+    ? compatibleSnapshot?.message ?? "Waiting for a fresh FM spectrum."
+    : error || compatibleSnapshot?.message || "Waiting for spectrum telemetry.";
 
   const waterfallHeight = prefs.expanded ? maxWaterfallHeight() : clampWaterfallHeight(prefs.waterfallHeight);
   const isTight = prefs.open && !prefs.expanded && waterfallHeight <= TIGHT_WATERFALL_THRESHOLD;
@@ -1366,7 +1374,7 @@ export const SpectrumDock = memo(function SpectrumDock({
     waterfallRowsRef.current = [];
     scanActivityRef.current = null;
     frameHistoryRef.current = [];
-  }, [moduleId, viewRangeHz?.maxFreqHz, viewRangeHz?.minFreqHz]);
+  }, [fmSource, moduleId, viewRangeHz?.maxFreqHz, viewRangeHz?.minFreqHz]);
 
   useEffect(() => {
     if (pageHidden) {
@@ -1480,7 +1488,7 @@ export const SpectrumDock = memo(function SpectrumDock({
         drawWaterfall(waterfallCanvas, waterfallRowsRef.current, visibleWindow, markers, profile);
       }
     }
-  }, [compatibleSnapshot, lockViewToRange, markers, pageHidden, prefs.hideCenterSpur, prefs.lineMode, prefs.open, profile, viewRangeHz, visibleWindow]);
+  }, [compatibleSnapshot, fmSource, lockViewToRange, markers, pageHidden, prefs.hideCenterSpur, prefs.lineMode, prefs.open, profile, viewRangeHz, visibleWindow]);
 
   useEffect(() => {
     if (!prefs.open || pageHidden || !waterfallCanvasRef.current) {
@@ -1531,7 +1539,7 @@ export const SpectrumDock = memo(function SpectrumDock({
                 {compatibleSnapshot?.stream ? compatibleSnapshot.stream.label : compatibleSnapshot?.owner === "audio" ? "Audio stream" : "Idle"}
               </span>
               <p className="min-w-0 truncate font-mono text-[10px] text-[var(--muted)]">
-                {error || compatibleSnapshot?.message || "Waiting for spectrum telemetry."}
+                {feedMessage}
               </p>
             </div>
           ) : (
@@ -1546,7 +1554,7 @@ export const SpectrumDock = memo(function SpectrumDock({
               </span>
             </div>
             <p className="mt-1 truncate font-mono text-[10px] text-[var(--muted)]">
-              {error || compatibleSnapshot?.message || "Waiting for spectrum telemetry."}
+              {feedMessage}
             </p>
           </div>
         )}
@@ -1662,6 +1670,7 @@ export const SpectrumDock = memo(function SpectrumDock({
               )}
 
               <div
+                key={fmSource}
                 onWheel={(event) => {
                   event.preventDefault();
                   handleWheelZoom(event.deltaY);

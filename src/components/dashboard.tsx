@@ -37,7 +37,7 @@ import { LocationModal } from "@/components/location-modal";
 import { SpectrumDock } from "@/components/spectrum-dock";
 import { useUsbStatus } from "@/components/usb-status";
 import { FmDial } from "@/components/fm-dial";
-import { FmGains, useFmQuality } from "@/components/fm-reception";
+import { FmGains, useFmReception } from "@/components/fm-reception";
 import { dialText } from "@/lib/fm-tuner";
 import { SettingsModule } from "@/components/settings";
 import {
@@ -613,7 +613,8 @@ export function Dashboard({
   manifest: CatalogManifest;
 }) {
   const { session: fmSession, createSession, stopSession, updateSession } = useRadioSession("fm");
-  const fmQuality = useFmQuality(activeModule === "fm" ? fmSession : null);
+  const reception = useFmReception(activeModule === "fm" ? fmSession : null);
+  const fmQuality = reception?.quality ?? null;
   const favorites = useFavoriteFrequencies();
   const listRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
@@ -2033,7 +2034,7 @@ export function Dashboard({
             <SpectrumDock
               expectedDemodMode="wfm"
               expectedOwner="audio"
-              quality={fmQuality}
+              reception={reception}
               simulated={hardware?.product === "HackRF Simulator"}
               markers={fmSpectrumMarkers}
               moduleId="fm"
