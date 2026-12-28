@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { DIAL_RADIUS, FM_HIGH, FM_LOW, dialHz, dialMarks, dialMove, dialText } from "@/lib/fm-tuner";
 import type { FmSessionSnapshot } from "@/lib/radio-session";
 import type { FmStation } from "@/lib/types";
+import { FmRdsReadout } from "./fm-rds";
 import "./fm-dial.css";
 
 type DialProps = {
@@ -11,6 +12,7 @@ type DialProps = {
   selected: FmStation | null;
   catalog: FmStation[];
   favorites: number[];
+  changingStation?: boolean;
   onTune: (hz: number) => Promise<void>;
   onSeek: (direction: 1 | -1 | 0) => Promise<void>;
   error: string;
@@ -26,7 +28,7 @@ function Arrow({ up, seek }: { up: boolean; seek?: boolean }) {
 
 const percent = (delta: number) => `${50 + (delta / DIAL_RADIUS) * 50}%`;
 
-export function FmDial({ session, selected, catalog, favorites, onTune, onSeek, error }: DialProps) {
+export function FmDial({ session, selected, catalog, favorites, changingStation, onTune, onSeek, error }: DialProps) {
   const active = session?.activeStation;
   const pending = session?.pendingStation;
   const searching = !!session?.seeking;
@@ -34,6 +36,7 @@ export function FmDial({ session, selected, catalog, favorites, onTune, onSeek, 
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
   const [sending, setSending] = useState(false);
+  const [startingSeek, setStartingSeek] = useState(false);
   const [preview, setPreview] = useState<number | null>(null);
   const drag = useRef<{ id: number; x: number; start: number; width: number } | null>(null);
   const busy = sending || (!!pending && session?.state !== "error");
@@ -55,6 +58,11 @@ export function FmDial({ session, selected, catalog, favorites, onTune, onSeek, 
   }
 
   const tuneWheel = useEffectEvent((target: number) => submit(target));
+
+  async function seek(direction: 1 | -1) {
+    setStartingSeek(true);
+    try { await onSeek(direction); } finally { setStartingSeek(false); }
+  }
 
   // Aggregate a burst of wheel events and tune once. Ignore scrolling the
   // surrounding station list and never claim browser zoom gestures.
@@ -87,12 +95,14 @@ export function FmDial({ session, selected, catalog, favorites, onTune, onSeek, 
       <div className="fm-dial-heading">
         <span>FM Broadcast</span>
         <strong>{searching ? "Searching…" : pending && session?.state !== "error" ? "Tuning…" : station?.name}</strong>
+        {session && <FmRdsReadout key={session.id} session={session}
+          suspended={locked || startingSeek || !!changingStation || preview !== null} />}
         <select aria-label="FM tuning step" disabled={locked} value={step} onChange={(e) => setStep(+e.target.value)}>
           {[50, 100, 200].map((n) => <option value={n * 1000} key={n}>{n} kHz</option>)}
         </select>
       </div>
       <form className="fm-dial-controls" onSubmit={(e) => { e.preventDefault(); void submit(dialHz(readout)); }}>
-        <button type="button" title="Seek lower signal" aria-label="Seek lower signal" disabled={!tuningAllowed} onClick={() => void onSeek(-1)}><Arrow up={false} seek /></button>
+        <button type="button" title="Seek lower signal" aria-label="Seek lower signal" disabled={!tuningAllowed} onClick={() => void seek(-1)}><Arrow up={false} seek /></button>
         <button type="button" title="Step down" aria-label="Step down" disabled={locked || hz <= FM_LOW} onClick={() => void submit(dialMove(hz, step, -1))}><Arrow up={false} /></button>
         <div className="fm-readout">
           <input aria-label="Dial frequency in MHz" autoComplete="off" inputMode="decimal" maxLength={10} value={readout} disabled={locked}
@@ -106,7 +116,7 @@ export function FmDial({ session, selected, catalog, favorites, onTune, onSeek, 
           <span>MHz</span>
         </div>
         <button type="button" title="Step up" aria-label="Step up" disabled={locked || hz >= FM_HIGH} onClick={() => void submit(dialMove(hz, step, 1))}><Arrow up /></button>
-        <button type="button" title="Seek higher signal" aria-label="Seek higher signal" disabled={!tuningAllowed} onClick={() => void onSeek(1)}><Arrow up seek /></button>
+        <button type="button" title="Seek higher signal" aria-label="Seek higher signal" disabled={!tuningAllowed} onClick={() => void seek(1)}><Arrow up seek /></button>
         {searching ? <button className="fm-tune" type="button" aria-label="Cancel seek" onClick={() => void onSeek(0)}>Stop</button>
           : <button className="fm-tune" type="submit" disabled={locked} aria-label="Tune dial">Tune</button>}
       </form>

@@ -1879,7 +1879,7 @@ export function Dashboard({
 
           <RadioWorkspaceMain>
             <FmDial session={fmSession} selected={selected} catalog={visible} favorites={favorites}
-              onTune={tuneDial} onSeek={seekFm} error={streamError} />
+              changingStation={startingStationId !== null} onTune={tuneDial} onSeek={seekFm} error={streamError} />
 
             {shouldShowSelectCountryState ? (
               <div className="flex flex-1 items-center justify-center p-8 text-center">
