@@ -99,6 +99,12 @@ export class FmSession {
     private readonly events: RadioEventBus,
   ) {}
 
+  // The HTTP stream can outlive the UI that opened it. One gate governs
+  // both the advertised state and every packet delivered to existing readers.
+  private get audioAvailable(): boolean {
+    return !this.stopped && !this.search && !this.pendingStation && this.streamId !== null && this.state === "active";
+  }
+
   private buildSnapshot(message: string): FmSessionSnapshot {
     return {
       id: this.id,
@@ -115,7 +121,7 @@ export class FmSession {
       spectrum: this.spectrum,
       seeking: this.state === "error" ? null : this.search?.direction ?? null,
       seekMessage: this.seekMessage,
-      audioAvailable: !this.search && this.streamId !== null && this.state !== "error",
+      audioAvailable: this.audioAvailable,
       message,
       lastError: this.lastError,
     };
@@ -133,11 +139,15 @@ export class FmSession {
   }
 
   private publishError(message: string, recoverable = false): void {
-    // A timeout ends the visible search but does not invalidate a native
-    // command. Keep its cancellation/rollback until ACK, retry or stop.
-    const awaitingRollback = this.retuneStartedAt !== null &&
-      (this.search?.stage === "cancel" || this.search?.stage === "restore");
-    if (!awaitingRollback) this.search = null;
+    // The outstanding native command is still live even if the client
+    // hasn't cancelled yet. A late ACK can only restore, never select.
+    if (this.search && this.retuneStartedAt !== null) {
+      if (this.search.stage !== "restore") this.search.stage = "cancel";
+      // lastError holds the retry prompt only while confirmation is missing.
+      this.seekMessage ||= "FM search stopped.";
+    } else {
+      this.search = null;
+    }
     if (!recoverable) {
       this.lastError = message;
       this.state = "error";
@@ -223,13 +233,14 @@ export class FmSession {
           windowStart: now, frames: [], stage: "measure" };
         this.seekMessage = "";
       }
-      this.publishSnapshot(this.search ? "Searching FM…" : this.seekMessage);
+      this.publishSnapshot(this.lastError || (this.search ? "Searching FM…" : this.seekMessage));
       return this.getSnapshot();
     }
+    if (this.state === "error" && !patch.station) throw new Error("Select a station before changing gain.");
     if (this.search && !patch.station) throw new Error("Cancel the FM search before changing gain.");
     // A manual selection supersedes an outstanding search. Retire that
     // stream instead of settling its ACK as a new manual listening choice.
-    const replaceSearch = !!this.search && !!this.pendingStation;
+    const replaceSearch = !!this.search && (!!this.pendingStation || !sameStation(this.activeStation, this.search.origin));
     this.search = null;
     this.seekMessage = "";
     // A native acknowledgement can arrive between two updates, before tick().
@@ -365,7 +376,9 @@ export class FmSession {
         if (done) {
           break;
         }
-        if (value && value.byteLength > 0) {
+        // Drain even when muted, so probe data cannot accumulate for replay.
+        // A restart can also retire this reader while read() is pending.
+        if (readerToken === this.readerSeq && this.audioAvailable && value?.byteLength) {
           this.audioBroker.broadcast(value);
         }
       }
@@ -387,10 +400,11 @@ export class FmSession {
   private moveSearch(target: RadioSessionFmStation) {
     if (!this.streamId || !hackrfService.retune(hzOf(target), streamLabel(target), "wfm", null, this.streamId)) {
       if (this.search?.stage === "restore") return this.failRestore();
-      this.publishError("FM search stopped: the receiver is not ready.", true);
+      this.seekMessage = "FM search stopped: the receiver is not ready.";
+      this.restoreOrigin();
       return;
     }
-    this.request.station = target;
+    // Keep the requested station at the origin until selection succeeds.
     this.pendingStation = target;
     this.state = "tuning";
     this.retuneStartedAt = Date.now();
@@ -467,14 +481,17 @@ export class FmSession {
         this.search.windowStart = Date.now();
         this.search.frames = [];
       } else {
-        if (this.search?.stage !== "restore") {
+        this.request.station = target;
+        if (this.search?.stage === "restore") {
+          this.seekMessage = `${this.seekMessage} Returned to ${target.freqMhz} MHz.`;
+        } else {
           recordConfirmedStation(stationFromTune({ kind: "fm", station: target }));
         }
         this.search = null;
       }
       this.publishSnapshot(this.buildMessage(target));
     } else {
-      this.request.station = this.activeStation;
+      this.request.station = this.search?.origin ?? this.activeStation;
       if (this.search && this.search.stage !== "restore") {
         if (this.search.stage !== "cancel") this.seekMessage = "Search stopped: frequency change rejected.";
         this.restoreOrigin();
@@ -516,7 +533,7 @@ export class FmSession {
         if (this.state !== "error") this.publishError("FM tuning was not confirmed. Select the station again to retry or stop the receiver.");
         return;
       }
-      this.publishSnapshot(this.buildMessage(this.request.station));
+      this.publishSnapshot(this.buildMessage(this.pendingStation ?? this.request.station));
       return;
     }
 

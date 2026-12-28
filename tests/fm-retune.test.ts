@@ -405,6 +405,168 @@ test("cancelled final FM selection with a late rejection already on the origin n
   assert.deepEqual(recents(), []);
 });
 
+for (const stage of ["probe", "selection", "cancel after timeout"] as const) {
+  test(`expired FM seek restores its origin on late ACK: ${stage}`, async (t) => {
+    const { fm, current, confirm, stdin, hardware, streamId } = await nativeCommands(t);
+    const { sqliteDb } = await import("@/server/db/client");
+    const { hackrfService } = await import("@/server/hackrf");
+    if (stage === "probe") t.mock.method(hackrfService, "getSpectrumFeed", () => ({
+      frame: null, owner: "audio", stream: null, state: "waiting", message: "",
+    }));
+    sqliteDb.exec("DELETE FROM station_recents");
+    const recents = () => sqliteDb.prepare("SELECT source_id AS id FROM station_recents").all();
+    await fm.update({ seek: 1 });
+    stepClock(t, 7800);
+    assert.equal(current().state, "error");
+    assert.equal(current().audioAvailable, false);
+    const target = stage === "probe" ? 101_100_000 : 100_500_000;
+    assert.equal(hardware()?.pendingFreqHz, target);
+    assert.equal(stdin.read().toString(), `FREQ ${target}\n`);
+    if (stage === "cancel after timeout") await fm.update({ seek: 0 });
+    assert.equal(stdin.read(), null);
+    confirm(target / 1e6);
+    stepClock(t, 300);
+    assert.deepEqual(recents(), []);
+    assert.equal(current().audioAvailable, false);
+    assert.deepEqual(current().pendingStation, first);
+    assert.equal(stdin.read().toString(), "FREQ 99900000\n");
+    confirm(first.freqMhz);
+    stepClock(t, 2100);
+    assert.equal(current().streamId, streamId);
+    assert.equal(current().audioAvailable, true);
+    assert.deepEqual(current().activeStation, first);
+    assert.equal(current().seeking, null);
+    assert.equal(stdin.read(), null);
+    assert.deepEqual(recents(), []);
+  });
+}
+
+test("expired FM seek cannot promote a cancelled frequency through a gain-only update", async (t) => {
+  const { fm, confirm, reject, current, stdin, recents, streamId } = await cancelSelection(t);
+  confirm(100.5);
+  stepClock(t, 300);
+  assert.equal(stdin.read().toString(), "FREQ 99900000\n");
+  reject(99.9);
+  stepClock(t, 600);
+  const controls = { ...current().controls, lna: 32 };
+  await assert.rejects(fm.update({ controls }), /station/i);
+  stepClock(t, 600);
+  assert.equal(current().state, "error");
+  assert.equal(current().audioAvailable, false);
+  assert.equal(current().streamId, streamId);
+  assert.equal(current().controls.lna, 16);
+  assert.deepEqual(recents(), []);
+  await fm.update({ station: first, controls });
+  stepClock(t, 600);
+  assert.equal(current().controls.lna, 32);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(current().audioAvailable, true);
+  assert.deepEqual(recents(), [{ id: first.id }]);
+});
+
+test("FM search silences an existing audio GET through probe, cancellation and restoration without SSE", async (t) => {
+  const { fm, confirm, current, hardware } = await nativeCommands(t);
+  const { hackrfService } = await import("@/server/hackrf");
+  const { radioSupervisor } = await import("@/server/radio/supervisor");
+  const { GET } = await import("@/app/api/radio/sessions/[sessionId]/audio/route");
+  const { NextRequest } = await import("next/server");
+  t.mock.method(radioSupervisor, "getManagedSession", (id: string) => id === fm.id ? fm : null);
+  t.mock.method(hackrfService, "getSpectrumFeed", () => ({
+    frame: null, owner: "audio", stream: null, state: "waiting", message: "",
+  }));
+  const request = new NextRequest(`http://127.0.0.1/api/radio/sessions/${fm.id}/audio`);
+  const response = await GET(request, { params: Promise.resolve({ sessionId: fm.id }) });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "audio/mpeg");
+  const reader = response.body!.getReader();
+  t.after(() => reader.cancel());
+  // Flush pending stream reads before moving the fake clock again. There is
+  // no subscriber to the state feed: the server itself must gate the bytes.
+  const pump = async (ms: number) => {
+    stepClock(t, ms);
+    await new Promise<void>((done) => setImmediate(done));
+  };
+  await pump(100);
+  assert.ok((await reader.read()).value?.length);
+  await fm.update({ seek: 1 });
+  let delivered = false;
+  const packet = reader.read().then((chunk) => { delivered = true; return chunk; });
+  await pump(1800);
+  assert.equal(hardware()?.pendingFreqHz, 101_100_000);
+  confirm(101.1);
+  await pump(600);
+  assert.equal(current().activeStation?.freqMhz, 101.1);
+  assert.equal(delivered, false, "the open GET received audio while seeking");
+  await fm.update({ seek: 0 });
+  await pump(6000);
+  assert.equal(current().state, "error");
+  assert.equal(hardware()?.pendingFreqHz, 99_900_000);
+  assert.equal(delivered, false, "the open GET received audio before the restore ACK");
+  confirm(99.9);
+  await pump(300);
+  await pump(300);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(delivered, true);
+  assert.ok((await packet).value?.length);
+});
+
+
+test("an unsent FM search hop cannot leave an intermediate probe audible", async (t) => {
+  const { fm, confirm, hardware, current, stdin } = await nativeCommands(t);
+  const { hackrfService } = await import("@/server/hackrf");
+  t.mock.method(hackrfService, "getSpectrumFeed", () => ({ frame: null, owner: "audio", stream: null, state: "waiting", message: "" }));
+  await fm.update({ seek: 1 });
+  stepClock(t, 1800);
+  assert.equal(stdin.read().toString(), "FREQ 101100000\n");
+  confirm(101.1);
+  stepClock(t, 300);
+  assert.equal(hardware()?.freqHz, 101_100_000);
+  stdin.end(); // Native command pipe closed after settling on the probe.
+  stepClock(t, 2400);
+  assert.equal(current().audioAvailable, false);
+  assert.equal(current().state, "error");
+  assert.equal(stdin.read(), null);
+  await fm.update({ station: first });
+  stepClock(t, 600);
+  assert.equal(current().audioAvailable, true);
+  assert.deepEqual(current().activeStation, first);
+});
+
+test("an explicit station superseding a settled probe cannot roll back to search audio", async (t) => {
+  const { fm, current, confirm, reject, streamId } = await nativeCommands(t);
+  const { hackrfService } = await import("@/server/hackrf");
+  t.mock.method(hackrfService, "getSpectrumFeed", () => ({ frame: null, owner: "audio", stream: null, state: "waiting", message: "" }));
+  await fm.update({ seek: 1 });
+  stepClock(t, 1800);
+  confirm(101.1);
+  stepClock(t, 300);
+  assert.ok(current().activeStation?.id.startsWith("seek:"));
+  await fm.update({ station: next });
+  reject(next.freqMhz);
+  stepClock(t, 600);
+  assert.notEqual(current().streamId, streamId);
+  assert.deepEqual(current().activeStation, next);
+  assert.equal(current().audioAvailable, true);
+});
+
+
+test("a delayed FM restore replaces the retry prompt with a confirmed return", async (t) => {
+  const { current, confirm, recents } = await cancelSelection(t);
+  confirm(100.5);
+  stepClock(t, 6000);
+  assert.equal(current().state, "error");
+  assert.equal(current().audioAvailable, false);
+  assert.match(current().lastError ?? "", /retry/i);
+  confirm(first.freqMhz);
+  stepClock(t, 900);
+  assert.equal(current().state, "active");
+  assert.equal(current().lastError, null);
+  assert.match(current().seekMessage ?? "", /returned to 99\.9/i);
+  assert.doesNotMatch(current().seekMessage ?? "", /retry/i);
+  assert.deepEqual(recents(), []);
+});
+
+
 test("no signal scan is finite and returns to the original frequency", async (t) => {
   const { fm, current } = await simulatedFm(t);
   const { hackrfService } = await import("@/server/hackrf");
