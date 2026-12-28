@@ -61,7 +61,11 @@ test("keyboard search, arrows, Escape and focus restoration work on module and s
   const writes = recordWrites(page);
   await page.goto("/settings");
   const trigger = page.getByRole("button", { name: "Open command palette" });
+  // The server-rendered trigger is disabled until the shortcut is installed.
+  // Focusing it earlier is a no-op, leaving Escape with no trigger to restore.
+  await expect(trigger).toBeEnabled();
   await trigger.focus();
+  await expect(trigger).toBeFocused();
   await open(page);
   const initial = await query(page).getAttribute("aria-activedescendant");
   expect(initial).toBeTruthy();
@@ -123,7 +127,9 @@ test("FM handover cancellation preserves PMR; confirmation, mute and stop use th
   await expect(bar).toContainText("446.00625 MHz");
   const opener = page.getByRole("button", { name: "Open command palette" });
   for (const accept of [false, true]) {
+    await expect(opener).toBeEnabled();
     await opener.focus();
+    await expect(opener).toBeFocused();
     await open(page);
     await query(page).fill("99,9");
     await expect(palette(page).getByRole("option", { name: /Tune 99.9 MHz/ })).toBeVisible();
