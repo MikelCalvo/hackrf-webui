@@ -106,7 +106,7 @@
 .fm-scan-peak { stroke: var(--accent); stroke-width: 2; }
 .fm-scan-peak-unknown { stroke: var(--foreground); stroke-width: 2; stroke-dasharray: 2 2; }
 .fm-scan-axis { position: relative; height: 1rem; color: var(--muted-strong); font: .6875rem var(--font-mono); }
-.fm-scan-axis span { position: absolute; transform: translateX(-50%); }
+.fm-scan-axis span { position: absolute; white-space: nowrap; transform: translateX(-50%); }
 .fm-scan-axis span:first-child { transform: none; }
 .fm-scan-axis span:last-child { transform: translateX(-100%); }
 .fm-scan-results { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
