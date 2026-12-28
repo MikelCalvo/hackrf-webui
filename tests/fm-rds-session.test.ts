@@ -171,6 +171,22 @@ function spectrum(hz: number, signal = true) {
   return `SPECTRUM center=${hz} span=2000000 peak=64 bins=${bins.join(",")}\n`;
 }
 
+for (const [mhz, offset, expected] of [
+  [80, 0, true], [99.85, 50_000, false], [99.85, -50_000, false], [99.85, 0, true], [99.875, 0, true],
+] as const) test(`passive ${mhz} MHz: check the actual tuned center, offset ${offset}`, async (t) => {
+  const { update, tick, current, write } = await setup(t);
+  const hz = Math.round(mhz * 1e6);
+  await update({ station: { id: `dial:${hz}`, name: `FM ${mhz}`, freqMhz: mhz } });
+  write(ack(mhz)); tick();
+  assert.equal(current().activeStation?.freqMhz, mhz);
+  const bins = Array.from({ length: 128 }, (_, i) => Math.abs((i - 64) * 15625 - offset) <= 46000 ? 1 : .40);
+  for (let n = 0; n < 6; n++) {
+    write(`SPECTRUM center=${hz} span=2000000 peak=${bins.indexOf(1)} bins=${bins.join(",")}\n`);
+    tick();
+  }
+  assert.deepEqual(observations.map(({ sample }) => sample.freqHz), expected ? [hz] : []);
+});
+
 test("passive history requires reception and excludes stale RDS, free text and all seek probes", async (t) => {
   const { write, tick, current, update } = await setup(t);
   const site = { key: "local", label: "Local" };

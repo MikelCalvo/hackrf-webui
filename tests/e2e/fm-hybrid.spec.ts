@@ -160,6 +160,23 @@ test("filters, tunes and saves discoveries alongside outside-catalog favorites",
   await expect(list(page).locator("[data-station-id]")).toHaveCount(2);
 });
 
+test("a preset with no city cannot hide a local discovery", async ({ page, feed }) => {
+  await page.goto("/fm");
+  await expect(discovered(page)).toBeVisible();
+  await page.getByRole("button", { name: /add preset/i }).click();
+  await page.getByPlaceholder("Name", { exact: true }).fill("Travel preset");
+  await page.getByLabel("FM preset frequency").fill("87.55");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("hackrf-webui.custom-stations.v1"))).toContain("Travel preset");
+  await filter(page).selectOption("received");
+  await expect(discovered(page)).toBeVisible();
+  await filter(page).selectOption("discovered");
+  await expect(discovered(page)).toHaveCount(1);
+  await discovered(page).click();
+  await expect(detailsHistory(page)).toContainText("10 dB");
+  expect(feed.tunes).toEqual([]);
+});
+
 test("does not present a frequency as a discovery before the local catalog loads", async ({ page, feed }) => {
   let release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });

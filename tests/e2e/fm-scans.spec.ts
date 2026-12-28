@@ -210,6 +210,22 @@ test("starts only on demand, reports progress, cancels and refreshes the partial
   expect(feed.patches).toEqual([{ scan: "start" }, { scan: "cancel" }]);
 });
 
+test("a survey tune never adopts a same-frequency station in another city filter", async ({ page, feed }) => {
+  await page.goto("/fm");
+  const list = page.getByLabel("FM stations", { exact: true });
+  await expect(list).toContainText("Radio Nervion");
+  await page.getByLabel("FM city", { exact: true }).selectOption("es-palencia");
+  await expect(list.locator('[data-station-id="es-palencia-radio-5-88"]')).toBeVisible();
+  await open(page);
+  const panel = explorer(page);
+  await panel.getByLabel("Saved survey").selectOption(recent.id);
+  await panel.getByRole("button", { name: "Listen to 88.00 MHz" }).click();
+  await expect(panel).toBeHidden();
+  expect(feed.patches[0].station).toEqual({ id: "dial:88000000", name: "FM 88.00", freqMhz: 88 });
+  expect(feed.patches[0].site).toEqual(site);
+  await expect(receiver(page)).not.toContainText("Radio 5");
+});
+
 test("compares complete surveys and keeps observed RDS, catalog names, favoriting and live tune separate", async ({ page, feed }, info) => {
   feed.enableAudio();
   await page.goto("/fm");
