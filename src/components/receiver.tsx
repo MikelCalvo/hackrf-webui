@@ -25,7 +25,7 @@ type Receiver = {
   refresh: () => Promise<void>;
   start: (request: CreateRadioSessionRequest, options?: { confirmReplacement?: boolean }) => Promise<RadioSessionSnapshot>;
   stop: (id: string) => Promise<void>;
-  subscribe: (listener: SessionListener) => () => void;
+  subscribe: (listener: SessionListener, onDisconnect?: (id: string) => void) => () => void;
 };
 const ReceiverContext = createContext<Receiver | null>(null);
 
@@ -297,15 +297,15 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState<SwitchRequest | null>(null);
   const starting = useRef(false);
-  const listeners = useRef(new Set<SessionListener>());
+  const listeners = useRef(new Map<SessionListener, ((id: string) => void) | undefined>());
   const generation = useRef(0);
   const id = session?.id;
   useEffect(() => {
     if (!session || session.kind === "ais" || session.kind === "adsb") release();
   }, [session, release]);
-  const subscribe = useCallback((listener: SessionListener) => {
+  const subscribe = useCallback<Receiver["subscribe"]>((listener, onDisconnect) => {
     const all = listeners.current;
-    all.add(listener);
+    all.set(listener, onDisconnect);
     return () => { all.delete(listener); };
   }, []);
   const refresh = useCallback(async () => {
@@ -344,18 +344,26 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
       setView((prev) => prev.session?.id === id && snapshot.id === id && snapshot.updatedAt >= prev.session.updatedAt
         ? receiverView(prev, snapshot, rejected) : prev);
     };
-    source.addEventListener("snapshot", (e) => accept(JSON.parse(e.data)));
+    source.addEventListener("snapshot", (e) => {
+      const snapshot: RadioSessionSnapshot = JSON.parse(e.data);
+      if (snapshot.id !== id) return;
+      accept(snapshot);
+      for (const listener of listeners.current.keys()) listener({ type: "snapshot", sessionId: id, snapshot });
+    });
     const onEvent = (e: MessageEvent) => {
       const event: RadioSessionEvent = JSON.parse(e.data);
       if (event.sessionId !== id || event.snapshot.id !== id) return;
       const rejected = event.type === "session-error" && event.snapshot.kind === "fm" && event.snapshot.state === "active"
         ? event.message : undefined;
       accept(event.snapshot, rejected);
-      for (const listener of listeners.current) listener(event);
+      for (const listener of listeners.current.keys()) listener(event);
     };
     source.addEventListener("activity", onEvent);
     source.addEventListener("session-error", onEvent);
-    source.onerror = () => { void refresh().catch(() => undefined); };
+    source.onerror = () => {
+      for (const onDisconnect of listeners.current.values()) onDisconnect?.(id);
+      void refresh().catch(() => undefined);
+    };
     return () => source.close();
   }, [id, refresh]);
   const start = useCallback(async (request: CreateRadioSessionRequest, options?: { confirmReplacement?: boolean }) => {

@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { appendApiToken } from "@/lib/api-client";
+import { useReceiver } from "./receiver";
 import type { FmRds } from "@/lib/fm-rds";
 import type { FmSessionSnapshot, RadioSessionSnapshot } from "@/lib/radio-session";
 
-type RdsSnapshot = FmSessionSnapshot & { rds?: FmRds | null };
 type Reading = { target: string; searching: boolean; rds: FmRds | null };
 const MAX_AGE_MS = 6_000;
 
@@ -16,13 +15,12 @@ function liveTarget(session: FmSessionSnapshot) {
   return { key: `${session.streamId}:${freqHz}`, freqHz };
 }
 
-// The receiver's shared snapshot can survive an SSE error via HTTP polling.
-// Listen to the same read-only session feed here so RDS can fail closed on
-// transport loss, without opening another audio stream or changing the receiver.
+// HTTP polling can keep the player alive after SSE loss. Only the receiver's
+// event stream may deliver live metadata, never a polled or replayed sample.
 function useLiveRds(id: string) {
+  const { subscribe } = useReceiver();
   const [reading, setReading] = useState<Reading | null>(null);
   useEffect(() => {
-    const source = new EventSource(appendApiToken(`/api/radio/sessions/${encodeURIComponent(id)}/events`));
     let lastSnapshot = -Infinity;
     let lastSample = -Infinity;
     let disconnectedAt = -Infinity;
@@ -49,7 +47,7 @@ function useLiveRds(id: string) {
         searchUntil = now + MAX_AGE_MS;
       }
       clearTimeout(timer);
-      const rds = (snapshot as RdsSnapshot).rds;
+      const rds = snapshot.rds;
       // Both timestamps use the server clock. Expire this reading locally if
       // the feed stalls, without treating a replay position as a timestamp.
       const sample = rds ? Date.parse(rds.updatedAt) : NaN;
@@ -66,16 +64,15 @@ function useLiveRds(id: string) {
       }
     }
 
-    source.addEventListener("snapshot", (event) => accept(JSON.parse(event.data)));
-    source.addEventListener("session-error", (event) => accept(JSON.parse(event.data).snapshot));
-    source.onerror = () => {
+    const unsubscribe = subscribe((event) => accept(event.snapshot), (lostId) => {
+      if (lostId !== id) return;
       // A reconnect may immediately resend the last snapshot: wait for a
       // sample captured after the last delivered one, not just a new frame.
       disconnectedAt = Math.max(disconnectedAt, lastSample);
       clear();
-    };
-    return () => { source.close(); clearTimeout(timer); };
-  }, [id]);
+    });
+    return () => { unsubscribe(); clearTimeout(timer); };
+  }, [id, subscribe]);
   return reading;
 }
 
