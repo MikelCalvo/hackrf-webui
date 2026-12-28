@@ -7,6 +7,10 @@ import type {
   RadioSessionSnapshot,
   UpdateFmSessionRequest,
 } from "@/lib/radio-session";
+import type { FmScan, FmSite } from "@/lib/fm-survey";
+import { LOCAL_FM_SITE } from "@/lib/fm-site";
+import { recordFmObservation, saveFmScan } from "@/server/fm-history";
+import { FmBandSurvey, FmEvidence } from "./fm-band-survey";
 import { findFmSignal } from "@/lib/reception-quality";
 import type { SpectrumFrame, StreamSessionSnapshot } from "@/lib/types";
 import { stationFromTune } from "@/lib/station-library";
@@ -82,6 +86,11 @@ export class FmSession {
 
   private spectrum: FmSessionSnapshot["spectrum"] = null;
 
+  private survey: FmBandSurvey | null = null;
+  private scanMessage = "";
+  private site: FmSite;
+  private evidence = new FmEvidence();
+  private lastReading: { at: number; identity: string } | null = null;
   private search: Search | null = null;
   private seekMessage = "";
   private lastError: string | null = null;
@@ -98,12 +107,12 @@ export class FmSession {
     private readonly request: CreateFmSessionRequest,
     private readonly store: RadioSessionStore,
     private readonly events: RadioEventBus,
-  ) {}
+  ) { this.site = request.site ?? LOCAL_FM_SITE; }
 
   // The HTTP stream can outlive the UI that opened it. One gate governs
   // both the advertised state and every packet delivered to existing readers.
   private get audioAvailable(): boolean {
-    return !this.stopped && !this.search && !this.pendingStation && this.streamId !== null && this.state === "active";
+    return !this.stopped && !this.survey && !this.search && !this.pendingStation && this.streamId !== null && this.state === "active";
   }
 
   private get rds(): FmSessionSnapshot["rds"] {
@@ -124,6 +133,9 @@ export class FmSession {
       pendingStation: cloneStation(this.pendingStation),
       streamId: this.streamId,
       rds: this.rds,
+      site: this.site,
+      scan: this.survey?.progress ?? null,
+      scanMessage: this.scanMessage,
       telemetry: this.telemetry,
       spectrum: this.spectrum,
       seeking: this.state === "error" ? null : this.search?.direction ?? null,
@@ -146,6 +158,7 @@ export class FmSession {
   }
 
   private publishError(message: string, recoverable = false): void {
+    if (this.survey) this.saveSurvey("failed", message);
     // The outstanding native command is still live even if the client
     // hasn't cancelled yet. A late ACK can only restore, never select.
     if (this.search && this.retuneStartedAt !== null) {
@@ -194,6 +207,7 @@ export class FmSession {
     }
 
     this.stopped = true;
+    if (this.survey) this.saveSurvey("cancelled", "FM scan stopped.");
     this.search = null;
     this.state = "stopping";
     this.publishSnapshot("Stopping FM session.");
@@ -225,6 +239,27 @@ export class FmSession {
       throw new Error("FM session is already stopped.");
     }
 
+    if (patch.scan === "cancel") {
+      this.survey?.cancel();
+      if (this.survey) this.publishSnapshot("Returning to the original FM station.");
+      return this.getSnapshot();
+    }
+    if (this.survey) throw new Error("Cancel the FM scan before changing the receiver.");
+    if (patch.scan === "start") {
+      const { activeStream: stream, usbLink } = hackrfService.getStatus();
+      if (this.search || this.state !== "active" || this.pendingStation || !this.activeStation || !stream ||
+        stream.id !== this.streamId || stream.freqHz !== hzOf(this.activeStation) || stream.demodMode !== "wfm" ||
+        stream.phase !== "running" || stream.pendingFreqHz !== null || usbLink?.state === "disconnected") {
+        throw new Error("Wait for an active FM station before starting a scan.");
+      }
+      this.resetEvidence();
+      this.seekMessage = this.scanMessage = "";
+      this.spectrum = this.telemetry = null;
+      this.survey = new FmBandSurvey(this.site, stream.id, stream.freqHz, stream.label);
+      this.handleSurvey(this.survey.move());
+      return this.getSnapshot();
+    }
+
     if (patch.seek !== undefined) {
       if (patch.seek === 0) {
         if (this.search && this.search.stage !== "restore") {
@@ -237,6 +272,7 @@ export class FmSession {
           throw new Error("Wait for an active FM station before seeking.");
         }
         const now = Date.now();
+        this.resetEvidence();
         this.search = { origin: this.activeStation, direction: patch.seek, deadline: now + SEARCH_LIMIT_MS,
           windowStart: now, frames: [], audioHeld: false, stage: "measure" };
         hackrfService.suspendWfmRds(this.streamId, true);
@@ -262,6 +298,7 @@ export class FmSession {
     const controlsChanged = !sameControls(nextControls, this.request.controls);
     const stationChanged = !sameStation(nextStation, this.request.station);
 
+    this.request.site = patch.site ?? this.request.site;
     this.request.controls = nextControls;
     this.request.station = nextStation;
 
@@ -269,7 +306,13 @@ export class FmSession {
     // stream: its eventual reply cannot be attributed to a second command.
     const retry = replaceSearch || (this.state === "error" && !!patch.station);
     if (!controlsChanged && !stationChanged && !retry) {
-      if (!this.pendingStation) this.publishSnapshot(`${streamLabel(this.request.station)} remains on air.`);
+      if (!this.pendingStation) {
+        if (this.request.site && this.request.site.key !== this.site.key) {
+          this.site = this.request.site;
+          this.resetEvidence();
+        }
+        this.publishSnapshot(`${streamLabel(this.request.station)} remains on air.`);
+      }
       return this.getSnapshot();
     }
 
@@ -318,6 +361,7 @@ export class FmSession {
     }
 
     this.lastError = null;
+    this.resetEvidence();
     this.spectrum = null;
     this.telemetry = null;
     this.retuneStartedAt = null;
@@ -368,6 +412,7 @@ export class FmSession {
       this.pendingStation = null;
       this.activeStation = station;
       this.state = "active";
+      this.site = this.request.site ?? LOCAL_FM_SITE;
       this.awaitingStartupSamples = station;
       this.recordStartupOnSamples(hardware.activeStream);
       this.publishSnapshot(this.buildMessage(station));
@@ -495,7 +540,9 @@ export class FmSession {
     this.lastError = null;
     this.pendingStation = null;
     this.state = "active";
+    this.resetEvidence();
     if (accepted) {
+      this.site = this.request.site ?? LOCAL_FM_SITE;
       this.activeStation = target;
       this.telemetry = this.spectrum = null;
       if (this.search?.stage === "cancel") {
@@ -517,6 +564,7 @@ export class FmSession {
       }
       this.publishSnapshot(this.buildMessage(target));
     } else {
+      this.request.site = this.site;
       this.request.station = this.search?.origin ?? this.activeStation;
       if (this.search && this.search.stage !== "restore") {
         if (this.search.stage !== "cancel") this.seekMessage = "Search stopped: frequency change rejected.";
@@ -532,6 +580,54 @@ export class FmSession {
     return true;
   }
 
+  private resetEvidence() {
+    this.evidence = new FmEvidence();
+    this.lastReading = null;
+  }
+
+  private recordReception(stream: StreamSessionSnapshot) {
+    if (!this.audioAvailable || !this.activeStation || stream.freqHz !== hzOf(this.activeStation) ||
+      this.activeStation.id.startsWith("seek:")) return;
+    const now = Date.now();
+    this.evidence.add(this.spectrum, stream.freqHz, now);
+    const sample = this.evidence.sample(stream.freqHz, this.rds ?? null, now);
+    if (!sample) return;
+    const identity = JSON.stringify([sample.pi, sample.ps, sample.alternativeFrequenciesHz]);
+    const previous = this.lastReading;
+    if (previous && (sample.at <= previous.at || (sample.at - previous.at < 15000 &&
+      (!sample.pi || previous.identity === identity)))) return;
+    this.lastReading = { at: sample.at, identity };
+    try {
+      recordFmObservation(this.site, sample);
+    } catch {
+      this.scanMessage = "Reception history is unavailable. Audio is unaffected.";
+    }
+  }
+
+  private saveSurvey(status: FmScan["status"], message: string) {
+    const survey = this.survey;
+    if (!survey) return;
+    this.survey = null;
+    this.scanMessage = message;
+    this.resetEvidence();
+    const { id, startedAt, results, site } = survey;
+    try {
+      saveFmScan({ id, startedAt, site, endedAt: Date.now(), status, results });
+    } catch {
+      this.scanMessage = `${message} Results not saved.`;
+    }
+  }
+
+  private handleSurvey(outcome: ReturnType<FmBandSurvey["tick"]>) {
+    if (!outcome) {
+      this.publishSnapshot("Scanning the FM band. Audio paused.");
+      return;
+    }
+    this.saveSurvey(outcome.status, outcome.message);
+    if (!outcome.restored) this.publishError(this.scanMessage);
+    else this.publishSnapshot(this.scanMessage);
+  }
+
   private tick(): void {
     if (this.stopped) {
       return;
@@ -539,6 +635,12 @@ export class FmSession {
 
     const hardware = hackrfService.getStatus();
     const activeStream = hardware.activeStream;
+    if (this.survey) {
+      const feed = hackrfService.getSpectrumFeed();
+      this.handleSurvey(this.survey.tick(hardware.usbLink?.state === "disconnected" ? null : activeStream,
+        feed.owner === "audio" && feed.stream?.demodMode === "wfm" ? feed.frame : null));
+      return;
+    }
     const ready = activeStream && activeStream.id === this.streamId && activeStream.demodMode === "wfm"
       && activeStream.phase === "running" && activeStream.pendingFreqHz === null;
     // Discard the first report after a retune: it may straddle the command.
@@ -592,6 +694,7 @@ export class FmSession {
     }
 
     this.recordStartupOnSamples(activeStream);
+    if (ready && hardware.usbLink?.state !== "disconnected") this.recordReception(activeStream);
     if (this.search && this.state === "active") {
       this.measureWindow();
       if (this.pendingStation || !this.search) return;

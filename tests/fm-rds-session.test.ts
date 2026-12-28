@@ -183,9 +183,11 @@ test("passive history requires reception and excludes stale RDS, free text and a
   tick(9000);
   assert.equal(observations.length, 1);
   await update({ seek: 1 });
-  for (let i = 0; i < 4; i++) { write(spectrum(originHz) + group().repeat(2)); tick(); }
+  for (let i = 0; i < 2; i++) { write(spectrum(originHz) + group().repeat(2)); tick(); }
   assert.equal(observations.length, 1);
   await update({ seek: 0 });
+  assert.ok(current().audioAvailable);
+  assert.equal(drivers.get(0)!.commands.length, 0);
   const other = { key: "city:test", label: "Other" };
   await update({ station: next, site: other });
   write(fail(next.freqMhz)); tick();
