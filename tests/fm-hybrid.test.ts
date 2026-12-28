@@ -43,6 +43,16 @@ test("uses exact site and Hz without replacing catalog or custom names with PS",
   assert.equal(row(neighbor.id).reception, null);
 });
 
+test("map areas show local reception and do not let an unrelated catalog city hide a discovery", async () => {
+  const { buildFmHybridRows, filterFmHybridRows } = await api();
+  const grid = { key: "grid:43.32,-3.01", label: "Area 43.32,-3.01" };
+  const other = station("other", "Unrelated relay", "different-city", 92000000);
+  const model = buildFmHybridRows({ site: grid, scope, catalog: [preset, other], knownStations: [preset, other],
+    records: [record, { ...record, freqHz: 92000000 }], favorites: [], showDiscoveries: true });
+  assert.deepEqual(filterFmHybridRows(model, "received").map(({ station }) => station.name), ["Original program", "FM 92"]);
+  assert.equal(model.rows.find((row) => row.station.id === "other")?.reception, null);
+});
+
 test("deduplicates received frequencies and does not rebrand hidden presets as discoveries", async () => {
   const { buildFmHybridRows } = await api();
   const unknown = { ...record, freqHz: 107_900_000 };

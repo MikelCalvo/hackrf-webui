@@ -220,6 +220,8 @@ test("compares complete surveys and keeps observed RDS, catalog names, favoritin
   await expect(panel).toContainText("Simulated");
   await panel.getByLabel("Saved survey").selectOption(recent.id);
   await expect(panel.getByRole("img", { name: "Survey frequency plot" })).toBeVisible();
+  await expect(panel.locator(".fm-scan-axis span").first()).toHaveText("87.5");
+  await expect(panel.locator(".fm-scan-axis span").last()).toHaveText("108");
   await expect(panel.getByText(/^Complete · 2 confirmed ·/)).toBeVisible();
   const match = panel.getByRole("listitem").filter({ hasText: "88.00 MHz" });
   await expect(match).toContainText("Catalog candidates");
