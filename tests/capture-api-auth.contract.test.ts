@@ -10,6 +10,7 @@ const routePaths = [
   "src/app/api/ais/history/route.ts",
   "src/app/api/capture-files/[fileId]/route.ts",
   "src/app/api/hardware/route.ts",
+  "src/app/api/runtime/diagnostics/route.ts",
   "src/app/api/location/gpsd/route.ts",
   "src/app/api/location/maps/route.ts",
   "src/app/api/sigint/captures/route.ts",
@@ -36,7 +37,7 @@ test("sensitive evidence, receiver, and tracking APIs authorize before data acce
     assert.ok(authorizeMatch, `${routePath} returns authorization failures`);
 
     const dataAccessIndex = routeSource.search(
-      /appDb|listSigintCaptureSummaries|getSigintCaptureDetail|listActivityEvents|adsbService|aisService|hackrfService|readGpsdSnapshot|buildOfflineMapSummary|listAisTrackHistory|listAdsbTrackHistory|listSigintTrackSummaries/,
+      /appDb|listSigintCaptureSummaries|getSigintCaptureDetail|listActivityEvents|adsbService|aisService|hackrfService|radioSupervisor\.observeHardware\(|readGpsdSnapshot|buildOfflineMapSummary|listAisTrackHistory|listAdsbTrackHistory|listSigintTrackSummaries/,
     );
     assert.ok(dataAccessIndex > (authorizeMatch?.index ?? Number.POSITIVE_INFINITY), `${routePath} authorizes before data access`);
   }

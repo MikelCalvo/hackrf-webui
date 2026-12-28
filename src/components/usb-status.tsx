@@ -6,26 +6,27 @@ import { apiFetch } from "@/lib/api-client";
 import type { HardwareStatus } from "@/lib/types";
 import { usbLinkLabel, usbSourceLabel } from "@/lib/usb-link";
 
-const UsbStatusContext = createContext<{ status: HardwareStatus | null; refresh: () => void }>({ status: null, refresh: () => {} });
+const UsbStatusContext = createContext<{ status: HardwareStatus | null; error: string; refresh: () => Promise<void> }>({
+  status: null, error: "", refresh: async () => {},
+});
 
 export function UsbStatusProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<HardwareStatus | null>(null);
+  const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
-  const refresh = useCallback(() => {
+  const refresh = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    void (async () => {
-      try {
-        const response = await apiFetch("/api/hardware", { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4_000)]) });
-        if (!response.ok) throw new Error("USB status unavailable");
-        const data = await response.json() as HardwareStatus;
-        if (!controller.signal.aborted) setStatus(data);
-      } catch {
-        if (!controller.signal.aborted) setStatus(null);
-      }
-    })();
+    try {
+      const response = await apiFetch("/api/hardware", { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4_000)]) });
+      if (!response.ok) throw new Error("USB status unavailable");
+      const data = await response.json() as HardwareStatus;
+      if (!controller.signal.aborted) { setStatus(data); setError(""); }
+    } catch {
+      if (!controller.signal.aborted) { setStatus(null); setError("Could not read HackRF status."); }
+    }
   }, []);
   useEffect(() => {
     refresh();
@@ -37,7 +38,7 @@ export function UsbStatusProvider({ children }: { children: ReactNode }) {
       request.current?.abort();
     };
   }, [refresh]);
-  return <UsbStatusContext.Provider value={{ status, refresh }}>{children}</UsbStatusContext.Provider>;
+  return <UsbStatusContext.Provider value={{ status, refresh, error }}>{children}</UsbStatusContext.Provider>;
 }
 
 export function useUsbStatus() { return useContext(UsbStatusContext); }

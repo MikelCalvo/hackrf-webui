@@ -129,3 +129,22 @@ test("wheel and drag use the dial step, not the current station list", async ({ 
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.getByRole("button", { name: "Hide", exact: true })).toBeVisible();
 });
+
+test("loading replay cannot move the scale out from under the pointer", async ({ page }) => {
+  let resume!: () => void;
+  const gate = new Promise<void>((done) => { resume = done; });
+  await page.route("**/fm-replay.js", async (route) => { await gate; await route.continue(); });
+  await page.goto("/fm");
+  const dial = page.getByLabel("Dial frequency in MHz");
+  await dial.fill("99.9");
+  await dial.press("Enter");
+  const scale = page.getByRole("slider", { name: "FM dial" });
+  await expect(page.getByLabel("Live FM quality")).toBeVisible();
+  await scale.hover();
+  const start = await scale.boundingBox();
+  resume();
+  await expect(page.getByRole("group", { name: "FM replay" })).toBeVisible();
+  expect(Math.abs((await scale.boundingBox())!.y - start!.y)).toBeLessThan(2);
+  await page.mouse.wheel(0, -100);
+  await expect(page.getByRole("region", { name: "Active receiver" })).toContainText("100 MHz");
+});

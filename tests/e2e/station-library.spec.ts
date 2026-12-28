@@ -29,6 +29,7 @@ test.beforeEach(async ({ request, page }) => {
 });
 
 test.afterEach(async ({ request }) => {
+  if ((await (await request.get("/api/hardware")).json()).product !== "HackRF Simulator") return;
   for (const { id } of (await (await request.get(sessions)).json()).sessions) await request.delete(`${sessions}/${encodeURIComponent(id)}`);
   const state = await request.get(api);
   if (!state.ok()) return;
@@ -155,4 +156,39 @@ test("recents only include confirmed station tunes, never seek IDs or telemetry 
   await library(page).getByRole("button", { name: "Recents", exact: true }).click();
   await expect(library(page).getByRole("button", { name: /^Tune Final fixture/ })).toBeVisible();
   expect((await recent()).filter((value: string) => value === "fixture-final")).toHaveLength(1);
+});
+
+test("a signal found on the dial can be starred on mobile and seen on another dial without retuning", async ({ page, browser, request, baseURL }) => {
+  const other = await browser.newContext({ baseURL });
+  try {
+    await page.setViewportSize({ width: 360, height: 740 });
+    const second = await other.newPage();
+    await second.addInitScript(seedLocation);
+    await Promise.all([page.goto("/fm"), second.goto("/fm")]);
+    await page.getByLabel("Dial frequency in MHz").fill("99.9");
+    await page.getByRole("button", { name: "Tune dial" }).click();
+    await expect(page.getByLabel("Live FM quality")).toBeVisible();
+    const owner = async () => (await (await request.get(sessions)).json()).sessions[0];
+    const { id, streamId } = await owner();
+    await page.getByRole("button", { name: "Seek higher signal" }).click();
+    await expect.poll(async () => (await owner()).activeStation.freqMhz).toBe(100.5);
+    await page.getByRole("button", { name: /Add current station .* to favorites/ }).click();
+    await expect(second.locator('.fm-scale [data-favorite="true"]')).toHaveCount(1, { timeout: 10000 });
+    await expect(second.getByLabel("Dial frequency in MHz")).toHaveValue("100.50");
+    const header = page.getByRole("banner");
+    for (const w of [360, 320, 640, 1024, 1366]) {
+      await page.setViewportSize({ width: w, height: 760 });
+      await expect.poll(() => header.evaluate((el) => Array.from(el.querySelectorAll("button,a"))
+        .filter((node) => {
+          const box = node.getBoundingClientRect();
+          return box.width && (box.x < 0 || box.right > window.innerWidth + 1 ||
+            !node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)));
+        }).map((node) => node.getAttribute("aria-label")))).toEqual([]);
+    }
+    const state = await (await request.get(api)).json();
+    expect(state.recents[0]).toMatchObject({ freqHz: 100_500_000, module: "fm" });
+    expect(state.recents.some((row: { sourceId: string }) => row.sourceId.startsWith("seek:"))).toBe(false);
+    expect(await owner()).toMatchObject({ id, streamId, activeStation: { freqMhz: 100.5 } });
+    await expect(page.getByRole("link", { name: /^USB link:/ })).toBeVisible();
+  } finally { await other.close(); }
 });

@@ -30,6 +30,12 @@ It runs on your machine. There is no cloud account, no hosted backend and no rem
 
 ## Receiver and workspace controls
 
+Open the **USB** icon to check the negotiated link, see adapter details and run an optional receive-only throughput test while the radio is free. A 12 Mb/s connection is flagged as degraded. **While you were away** shows observed link changes. [USB diagnostics](docs/runtime.md#usb-link)
+
+Use the star to save a station and the library icon to organize favorites or revisit recent frequencies. FM, PMR, Airband and Maritime share the same library across clients of this server. Use **Ctrl+K** to find entries. [Sharing and JSON transfers](docs/runtime.md#station-library)
+
+**Audio settings** on the receiver strip offers Flat, Voice and Music EQ plus output selection when supported. Each browser remembers listening preferences per module. Playing a saved recording temporarily lowers the live sound. [Playback and tab behavior](docs/runtime.md#listening-controls)
+
 The RX bar stays visible during reception, even while you review captures or open Settings. Select the frequency to return to the active module. Mute silences the browser, not the receiver. **Stop** ends the displayed session. If you start another module, the app asks before switching. A second tab can join a session with Play.
 
 Use the two panel buttons to open or hide the sides of each radio workspace. Drag a divider or focus it and use the arrow keys to resize. Double-click or press Enter to restore its default width. **Focus** hides both panels without losing your layout. Each module remembers its own preferences in this browser. Below 900 px, panels open as drawers; Escape closes the drawer. On phones the module bar moves to the bottom.

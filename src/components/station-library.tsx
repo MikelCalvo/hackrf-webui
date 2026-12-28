@@ -158,7 +158,9 @@ export function StationLibraryTrigger() {
   const library = useContext(Library);
   return <button type="button" className={ICON} aria-label="Open station library" title="Open station library"
     aria-haspopup="dialog" aria-controls={DIALOG_ID} aria-expanded={library?.open ?? false} disabled={!library} onClick={library?.show}>
-    <Star />
+    <svg aria-hidden="true" className="size-4" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" fill="none">
+      <path d="M4 4v16M9 4v16M14 4l5 16M3 7h7m5 1 3-1" />
+    </svg>
   </button>;
 }
 

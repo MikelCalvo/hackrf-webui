@@ -8,6 +8,28 @@ One HackRF serves one live session. Leaving its module does not stop reception. 
 
 For API clients, `GET /api/radio/sessions` returns the current owner. Send `X-Receiver-Session: idle` on `POST /api/radio/sessions` for an idle-only start. To change modules, obtain confirmation and send the exact current session ID instead. A mismatched expectation or a cross-module request without confirmation returns `409` without stopping the current owner. Legacy FM stream URLs also refuse to take over another module. Use `PATCH` or `DELETE` on `/api/radio/sessions/{id}` to target a specific session.
 
+### USB link
+
+Select the USB icon in the header to open **Runtime → USB link**. On Linux the indicator reads the device's negotiated speed, not the root hub's maximum. A HackRF One normally reports **High-speed · 480 Mb/s**. At **12 Mb/s** even the 2 MS/s FM stream needs more bandwidth than the link can supply. Check the connection before listening. An unknown speed, missing sysfs access or multiple candidate devices is not evidence of a bad cable.
+
+The configured sample rate and nominal I/Q payload (two bytes per complex sample) are not measured throughput. **Run RX throughput test** reserves an idle receiver in this server, receives at 100 MHz and 8 MS/s for two seconds, counts and discards 32 MB, then releases the reservation. It needs `hackrf_transfer`. Timing includes startup and shutdown. An incomplete read or changed device is not reported as a successful measurement. You can cancel; the server also limits the operation to eight seconds plus cleanup. In simulator mode the operation exercises the reservation but never reports physical throughput. Do not run a second radio application during the test.
+
+`GET /api/hardware` includes `usbLink`. To start the explicit test send a JSON body containing only `id` (a UUID) to `POST /api/hardware/usb-test`. To cancel, send the same body to `DELETE /api/hardware/usb-test`. Normal API access rules apply. **While you were away** lists changes observed at status checks, not a continuous OS event log. The app does not reset USB or change firmware.
+
+### Station library
+
+The library icon opens Favorites and Recents. Star the current station in the header or a selected station in a compatible module. Drag to reorder, or use the up and down buttons. Edit a favorite to add a color, notes and folder. Removing a folder returns its favorites to Unfiled. This never edits scanning lists or deletes local presets.
+
+The library is shared by clients connected to the same server, not private to a tab. A favorite is identified by module and frequency. The server keeps up to 300 favorites, 100 folders and 50 distinct recent stations. Recents use confirmed tunes, not search input or exploratory FM hops. The dial shows nearby FM favorites as gold diamonds.
+
+**Export** saves folders and favorites, not history, to a versioned JSON file. **Import** validates the whole file before merging. Existing favorites are retained and folders with matching names are reused. The file limit is 1 MiB. `GET /api/library` reads the shared view; `GET /api/library?export=1` returns the portable file. Changes go to `POST /api/library`.
+
+### Listening controls
+
+Volume, mute and equalizer are saved per module in the current browser. Use **Audio settings** for Flat, Voice or Music and browser-supported output devices. Output selection can require HTTPS or loopback, browser permission and OS support. Media keys affect listening, not the radio session. The tab title follows the confirmed station.
+
+Tabs on the same origin coordinate audio when storage events or BroadcastChannel are available. Choose **Listen in this tab** to move playback. This does not stop the radio or transfer replay data to another browser. While a recording plays, live output falls to 25% of its current setting. Pausing or ending the last clip restores the current level without undoing manual mute. Listening effects are downstream of the FM replay buffer and do not alter exported WAV samples.
+
 ### FM dial and signal quality
 
 The dial covers 64 to 108 MHz. Typing alone does not tune. Press Enter or **Tune** to submit, Escape to discard, or select a step and drag the scale. A drag tunes on release. The wheel groups adjacent movements into one change. The focused scale also accepts arrow keys, Page Up/Down (five steps), Home and End. Dots mark frequencies in the filtered catalog, not confirmed broadcasts.

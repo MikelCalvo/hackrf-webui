@@ -548,3 +548,22 @@ body:has(.radio-shell) { min-height: 0; height: 100dvh; overflow: hidden; }
   .module-nav .nav-name { display: none; }
   .module-nav .nav-short { display: inline; }
 }
+
+/* Narrow headers: keep the operating location and all receiver actions in
+   reach. The USB link leads to Runtime too, including on the smallest phones. */
+@media (width < 720px) {
+  .radio-header .hardware-name { display: none; }
+  .radio-header { gap: .25rem; padding-inline: .375rem; }
+  .radio-header .receiver-actions { gap: .25rem; }
+  .radio-header > .flex-1 { display: none; }
+  .radio-header .location-chip { flex: 1 1 auto; min-width: 40px; }
+}
+@media (width < 420px) {
+  .radio-header > a[href="/runtime"] { display: none; }
+  .radio-header { justify-content: space-between; }
+}
+@media (width < 352px) {
+  .radio-header, .radio-header .receiver-actions { gap: 2px; }
+  .radio-header .location-chip > span { display: none; }
+  .radio-header .location-chip .location-pin { display: block; }
+}

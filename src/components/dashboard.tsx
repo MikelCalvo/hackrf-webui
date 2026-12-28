@@ -4,7 +4,7 @@ import { CommandPaletteTrigger, useCommandPaletteScope } from "@/components/comm
 import { DEFAULT_PALETTE_CONTROLS, FM_PRESETS_STORAGE_KEY } from "@/lib/command-palette";
 import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
-import { StationFavoriteButton } from "@/components/station-library";
+import { StationFavoriteButton, useFavoriteFrequencies } from "@/components/station-library";
 import { stationFromTune } from "@/lib/station-library";
 
 import { parseFrequencyMhz } from "@/lib/frequency-input";
@@ -35,6 +35,7 @@ import { deriveRuntimeSummary, type RuntimeDiagnostics, type RuntimeSummary } fr
 import { ActivitySummaryControl } from "@/components/activity-summary";
 import { LocationModal } from "@/components/location-modal";
 import { SpectrumDock } from "@/components/spectrum-dock";
+import { useUsbStatus } from "@/components/usb-status";
 import { FmDial } from "@/components/fm-dial";
 import { FmGains, useFmQuality } from "@/components/fm-reception";
 import { dialText } from "@/lib/fm-tuner";
@@ -494,15 +495,6 @@ function matchesStationSearch(station: FmStation, query: string): boolean {
     .includes(query);
 }
 
-async function fetchHardwareStatus(): Promise<HardwareStatus> {
-  const res = await apiFetch("/api/hardware", { cache: "no-store" });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-
-  return (await res.json()) as HardwareStatus;
-}
-
 async function fetchGpsdStatus(): Promise<GpsdSnapshot> {
   const res = await apiFetch("/api/location/gpsd", { cache: "no-store" });
   if (!res.ok) {
@@ -622,7 +614,7 @@ export function Dashboard({
 }) {
   const { session: fmSession, createSession, stopSession, updateSession } = useRadioSession("fm");
   const fmQuality = useFmQuality(activeModule === "fm" ? fmSession : null);
-  const favorites = useMemo<number[]>(() => [], []);
+  const favorites = useFavoriteFrequencies();
   const listRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const cacheRef = useRef<Record<string, LoadedCountryCatalog>>({});
@@ -663,8 +655,6 @@ export function Dashboard({
   const [gpsdLoading, setGpsdLoading] = useState(false);
   const [gpsdError, setGpsdError] = useState("");
   const gpsdRequestInFlightRef = useRef<Promise<GpsdSnapshot | null> | null>(null);
-  const hardwareRequestInFlightRef = useRef<Promise<HardwareStatus | null> | null>(null);
-  const activeModuleRef = useRef<AppModuleId>(isAppModuleId(activeModule) ? activeModule : "fm");
   const fmRequestSeqRef = useRef(0);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
@@ -674,8 +664,7 @@ export function Dashboard({
   const [selectedId, setSelectedId] = useState("");
   const [transientStation, setTransientStation] = useState<FmStation | null>(null);
   const [pendingScrollId, setPendingScrollId] = useState<string | null>(null);
-  const [hardware, setHardware] = useState<HardwareStatus | null>(null);
-  const [hardwareError, setHardwareError] = useState("");
+  const { status: hardware, refresh: refreshHardware, error: hardwareError } = useUsbStatus();
   const [runtimeSummary, setRuntimeSummary] = useState<RuntimeSummary | null>(null);
   const [runtimeSummaryError, setRuntimeSummaryError] = useState(false);
   const [catalogError, setCatalogError] = useState("");
@@ -694,10 +683,6 @@ export function Dashboard({
   useEffect(() => {
     navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [activeModule, sidebarSettings]);
-
-  useEffect(() => {
-    if (isAppModuleId(activeModule)) activeModuleRef.current = activeModule;
-  }, [activeModule]);
 
   useEffect(() => {
     let cancelled = false;
@@ -842,32 +827,6 @@ export function Dashboard({
     if (isFmModule) window.localStorage.setItem(FM_PRESETS_STORAGE_KEY, JSON.stringify(customStations));
   }, [customStations, isFmModule]);
 
-  const refreshHardware = useCallback(async (): Promise<void> => {
-    if (hardwareRequestInFlightRef.current) {
-      await hardwareRequestInFlightRef.current;
-      return;
-    }
-
-    const task = (async () => {
-      try {
-        const snapshot = await fetchHardwareStatus();
-        setHardware(snapshot);
-        setHardwareError("");
-        return snapshot;
-      } catch (error) {
-        setHardwareError(
-          error instanceof Error ? error.message : "Could not read HackRF status.",
-        );
-        return null;
-      } finally {
-        hardwareRequestInFlightRef.current = null;
-      }
-    })();
-
-    hardwareRequestInFlightRef.current = task;
-    await task;
-  }, []);
-
   const refreshGpsd = useCallback(async (): Promise<void> => {
     if (gpsdRequestInFlightRef.current) {
       await gpsdRequestInFlightRef.current;
@@ -986,45 +945,6 @@ export function Dashboard({
 
     void ensureCountryLoaded(countryFilter);
   }, [countryFilter, isFmModule]);
-
-  useEffect(() => {
-    let dead = false;
-    let timer: number | null = null;
-
-    const nextPollDelayMs = (): number => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        return 30_000;
-      }
-
-      const moduleId = activeModuleRef.current;
-      if (moduleId === "fm") {
-        return 4_000;
-      }
-      if (moduleId === "pmr" || moduleId === "airband" || moduleId === "maritime") {
-        return 30_000;
-      }
-      return 10_000;
-    };
-
-    const poll = async () => {
-      try {
-        await refreshHardware();
-      } finally {
-        if (!dead) {
-          timer = window.setTimeout(() => void poll(), nextPollDelayMs());
-        }
-      }
-    };
-
-    void poll();
-
-    return () => {
-      dead = true;
-      if (timer !== null) {
-        window.clearTimeout(timer);
-      }
-    };
-  }, [refreshHardware]);
 
   useEffect(() => {
     if (!isFmModule) {
@@ -1644,9 +1564,13 @@ export function Dashboard({
             locationChipTone,
           )}
           onClick={() => setLocationModalOpen(true)}
+          aria-label={`Edit global operating location: ${locationChipDetail}`}
           title="Edit global operating location"
           type="button"
         >
+          <svg aria-hidden="true" className="location-pin hidden size-4" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" fill="none">
+            <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" />
+          </svg>
           <span
             className={cx(
               "h-1.5 w-1.5 rounded-full",

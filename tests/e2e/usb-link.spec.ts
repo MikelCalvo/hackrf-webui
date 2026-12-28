@@ -55,6 +55,8 @@ test("the shared header and activity history follow the simulated USB device acr
   await indicator().click();
   await expect(page.getByRole("heading", { name: "USB link" })).toBeVisible();
   await expect(page.getByText("480 Mb/s", { exact: true })).toBeVisible();
+  await expect(page.locator("#usb-link")).toContainText("Hardware revision");
+  await expect(page.locator("#usb-link")).toContainText("virtual");
   await expect(indicator()).toHaveAccessibleName(/High-speed/);
 });
 

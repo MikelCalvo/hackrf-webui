@@ -6,6 +6,9 @@
   padding-top: .25rem; margin-top: .25rem; border-top: 1px solid var(--line);
   font: 600 .8rem/1.3 var(--font-mono, monospace); color: var(--muted-strong);
 }
+/* Reserve the timeline row while the worklet loads and between retunes.
+   Moving the dial under the pointer can send the wheel to another control. */
+.fm-replay-placeholder { height: calc(2.25rem + 1px); font-weight: 400; color: var(--muted); }
 .fm-timeline .fm-paused, .fm-timeline [role="status"] { color: #ffce7b; }
 .fm-timeline [data-live="true"] { color: #63e9c2; }
 .fm-steps, .fm-timeline { display: flex; align-items: center; gap: .375rem; }

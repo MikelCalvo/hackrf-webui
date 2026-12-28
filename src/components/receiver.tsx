@@ -182,7 +182,12 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, ducked, prefere
         {recording && <b className="mr-2 text-rose-300">REC</b>}{state}
       </span>
       <audio key={playerKey} ref={audio} preload="none" onError={() => setResume(true)} onEnded={() => setResume(true)} />
-      {station && replay && freq && <FmReplay key={`replay:${station}`} node={replay} frequency={freq} />}
+      {station && replay && freq ? <FmReplay key={`replay:${station}`} node={replay} frequency={freq} />
+        : isFm && enabled && capabilities.fm && !resume && (
+          <div className="fm-replay fm-replay-placeholder" aria-hidden="true" data-expanded="false">
+            {session.seeking ? "Searching FM…" : session.pendingStation ? "Tuning…" : "Live FM"}
+          </div>
+        )}
       {audioModule && (
         <div className="rx-sound">
           {showListen && <button type="button" aria-label={listenLabel} title={listenLabel} onClick={resumeAudio}>

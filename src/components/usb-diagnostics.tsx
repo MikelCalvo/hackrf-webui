@@ -93,6 +93,7 @@ export function UsbDiagnostics() {
   const results = result?.measurement;
   const fields = [
     ["Device", link?.state === "disconnected" ? "Not detected" : hardware?.product || "Unavailable"],
+    ["Hardware revision", link?.state === "disconnected" ? "Unavailable" : hardware?.hardware || "Unavailable"],
     ["Firmware", link?.state === "disconnected" ? "Unavailable" : hardware?.firmware || "Unavailable"],
     ["Negotiated speed", link?.speedMbps == null ? "Unavailable" : `${number.format(link.speedMbps)} Mb/s`],
     ["Configured RX sample rate", link?.sampleRateHz == null ? "Unavailable" : `${number.format(link.sampleRateHz / 1e6)} MS/s`],
@@ -106,7 +107,7 @@ export function UsbDiagnostics() {
           {link ? usbLinkStateLabel(link.state) : "Status unavailable"}{link?.source === "simulator" ? " · Simulator" : ""}
         </span>
       </div>
-      <dl className="my-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-5">
+      <dl className="my-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 xl:grid-cols-6">
         {fields.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-[var(--muted)]">{label}</dt><dd className="break-words font-mono">{value}</dd></div>)}
       </dl>
       <p className="text-sm text-[var(--muted)]">Negotiated USB speed is not measured throughput or a guarantee of stable reception.</p>

@@ -61,7 +61,7 @@ export function CommandPaletteTrigger() {
   const receiver = useReceiver();
   const current = receiver.offline ? null : stationFromReceiver(receiver.session);
   return (
-    <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+    <div className="receiver-actions flex shrink-0 items-center gap-1.5 sm:gap-2">
       <UsbStatusIndicator />
       <StationLibraryTrigger />
       {current && <StationFavoriteButton station={current} current />}
