@@ -43,13 +43,14 @@ export class FmRdsDecoder {
     this.rtPlus = new RdsRadioTextPlus();
   }
 
-  ingest(blocks: readonly number[], nowMs: number): void {
-    if (blocks.length !== 4 || !Number.isFinite(nowMs) || Math.abs(nowMs) > 8.64e15) return;
+  // Acceptance belongs to this group; a snapshot can still hold an older PI.
+  ingest(blocks: readonly number[], nowMs: number): boolean {
+    if (blocks.length !== 4 || !Number.isFinite(nowMs) || Math.abs(nowMs) > 8.64e15) return false;
     const [pi, b, c, d] = blocks;
-    if (!isWord(pi) || !isWord(b) || !isWord(c) || !isWord(d)) return;
+    if (!isWord(pi) || !isWord(b) || !isWord(c) || !isWord(d)) return false;
     // Country identifier 0 is not assigned. In version B, C' repeats block A.
-    if (pi < 0x1000 || ((b & 0x800) !== 0 && c !== pi)) return;
-    if (this.lastGroupAt !== null && nowMs < this.lastGroupAt) return;
+    if (pi < 0x1000 || ((b & 0x800) !== 0 && c !== pi)) return false;
+    if (this.lastGroupAt !== null && nowMs < this.lastGroupAt) return false;
     this.expireStation(nowMs);
     if (pi !== this.pi) this.reset();
     else this.confirmed = true;
@@ -65,6 +66,7 @@ export class FmRdsDecoder {
     if (group === 4 || group === 5) this.rtPlus.clearSpaces(this.text.bytes);
     if (group === 6) this.rtPlus.announce(b & 31, d, nowMs);
     else this.rtPlus.ingest(group, b, c, d, nowMs, this.text.bytes);
+    return true;
   }
 
   // The caller resets at stream/frequency changes; freqHz also selects a Method B AF list.

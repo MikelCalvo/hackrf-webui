@@ -1092,8 +1092,9 @@ class HackRFService {
           // returns to its former frequency before the line is completed.
           if (active && rds && freqHz >= FM_LOW && freqHz <= FM_HIGH && freqHz === active.session.freqHz &&
             (!hadPartialLine || index !== 0 || bufferRdsEpoch === rds.epoch)) {
-            rds.decoder.ingest(group[2].split(",").map((word) => Number.parseInt(word, 16)), Date.now());
-            rds.reportPending = true;
+            const blocks = group[2].split(",").map((word) => Number.parseInt(word, 16));
+            // A rejected group neither arms the report nor cancels a valid group in it.
+            if (rds.decoder.ingest(blocks, Date.now())) rds.reportPending = true;
           }
           continue;
         }
