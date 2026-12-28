@@ -292,3 +292,23 @@ test("no signal scan is finite and returns to the original frequency", async (t)
   assert.equal(current().audioAvailable, true);
   assert.match(current().seekMessage ?? "", /no signal/i);
 });
+
+test("cancelling while a second probe fails restores the confirmed origin, not the last probe", async (t) => {
+  const { fm, current, hardware, reject, confirm } = await nativeCommands(t);
+  const { hackrfService } = await import("@/server/hackrf");
+  t.mock.method(hackrfService, "getSpectrumFeed", () => ({ frame: null, owner: "audio", stream: null, state: "waiting", message: "" }));
+  await fm.update({ seek: 1 });
+  stepClock(t, 1800);
+  confirm(hardware()!.pendingFreqHz! / 1e6);
+  stepClock(t, 2100);
+  const secondProbe = hardware()?.pendingFreqHz;
+  assert.ok(secondProbe && secondProbe > 101_100_000);
+  await fm.update({ seek: 0 });
+  reject(secondProbe / 1e6);
+  stepClock(t, 300);
+  assert.equal(hardware()?.pendingFreqHz, 99_900_000);
+  confirm(99.9);
+  stepClock(t, 300);
+  assert.equal(current().seeking, null);
+  assert.deepEqual(current().activeStation, first);
+});

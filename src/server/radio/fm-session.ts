@@ -444,6 +444,12 @@ export class FmSession {
       this.publishSnapshot(this.buildMessage(target));
     } else {
       this.request.station = this.activeStation;
+      if (this.search && this.search.stage !== "restore") {
+        if (this.search.stage !== "cancel") this.seekMessage = "Search stopped: frequency change rejected.";
+        this.restoreOrigin();
+        return true;
+      }
+      if (this.search) this.seekMessage = "Could not restore the original frequency.";
       this.publishError(`Could not tune to ${target.freqMhz} MHz. Still listening at ${this.activeStation.freqMhz} MHz.`, true);
     }
     return true;
@@ -493,6 +499,10 @@ export class FmSession {
       this.streamId = activeStream.id;
     }
 
+    if (this.search && !ready && Date.now() >= this.search.deadline) {
+      this.publishError("FM search stopped: the receiver did not settle.");
+      return;
+    }
     if (activeStream.phase === "retuning") {
       this.state = "tuning";
     } else if (activeStream.phase === "starting") {
