@@ -174,6 +174,84 @@ test("audio settings fit at 360px and remember each receiver module", async ({ p
   await expect(volume).toHaveValue("0.42");
 });
 
+const listeningPrefsKey = "hackrf-webui.receiver-audio.v1";
+
+test("editing FM volume preserves another tab's FM mute and PMR preferences after reload", async ({ page, context }) => {
+  const initial = { fm: { volume: 0.8, muted: false, eq: "flat" }, pmr: { volume: 0.9, muted: false, eq: "flat" } };
+  await page.addInitScript(({ key, initial }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(initial));
+  }, { key: listeningPrefsKey, initial });
+  await page.goto("/pmr");
+  await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  const other = await context.newPage();
+  await other.goto("/fm");
+  const bar = page.getByRole("region", activeBar);
+  const otherBar = other.getByRole("region", activeBar);
+  const volume = bar.getByRole("slider", { name: "Receiver volume" });
+  const otherVolume = otherBar.getByRole("slider", { name: "Receiver volume" });
+  await expect(volume).toHaveValue("0.9");
+  await expect(otherVolume).toHaveValue("0.9");
+  await volume.fill("0.63");
+  await bar.getByRole("button", { name: "Stop receiver" }).click();
+  await expect(otherBar).toHaveCount(0);
+
+  await page.locator('nav a[href="/fm"]').click();
+  await page.getByRole("textbox", { name: "Dial frequency in MHz" }).fill("99.9");
+  await page.getByRole("button", { name: "Tune dial" }).click();
+  for (const tabBar of [bar, otherBar]) {
+    await expect(tabBar).toContainText("99.9 MHz");
+    await expect(tabBar.getByRole("slider", { name: "Receiver volume" })).toHaveValue("0.8");
+    await expect(tabBar.getByRole("button", { name: "Mute receiver", exact: true })).toBeVisible();
+  }
+  await bar.getByRole("button", { name: "Mute receiver", exact: true }).click();
+  await expect(bar.getByRole("button", { name: "Unmute receiver", exact: true })).toBeVisible();
+  await otherVolume.fill("0.42");
+  const stored = () => other.evaluate((key) => JSON.parse(localStorage.getItem(key)!), listeningPrefsKey);
+  expect(await stored()).toEqual({
+    fm: { ...initial.fm, volume: 0.42, muted: true }, pmr: { ...initial.pmr, volume: 0.63 },
+  });
+
+  await other.reload();
+  await expect(otherVolume).toHaveValue("0.42");
+  await expect(otherBar.getByRole("button", { name: "Unmute receiver", exact: true })).toBeVisible();
+  await otherBar.getByRole("button", { name: "Stop receiver" }).click();
+  await other.locator('nav a[href="/pmr"]').click();
+  await other.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+  await expect(otherVolume).toHaveValue("0.63");
+});
+
+for (const blocked of ["getItem", "setItem"] as const) {
+  test(`receiver audio edits stay local when storage ${blocked} is blocked`, async ({ page }) => {
+    await page.addInitScript(({ key, blocked }) => {
+      if (blocked === "getItem") {
+        const getItem = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (name) {
+          if (name === key) throw new DOMException("Storage is unavailable", "SecurityError");
+          return getItem.call(this, name);
+        };
+      } else {
+        const setItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (name, value) {
+          if (name === key) throw new DOMException("Storage is unavailable", "QuotaExceededError");
+          return setItem.call(this, name, value);
+        };
+      }
+    }, { key: listeningPrefsKey, blocked });
+    await page.goto("/pmr");
+    await page.getByRole("button", { name: "Listen to CH1", exact: true }).click();
+    const bar = page.getByRole("region", activeBar);
+    const receiver = bar.locator("audio[src]");
+    await expect(receiver).toHaveJSProperty("muted", false);
+    await bar.getByRole("button", { name: "Mute receiver", exact: true }).click();
+    await bar.getByRole("slider", { name: "Receiver volume" }).fill("0.42");
+    await expect(receiver).toHaveJSProperty("volume", 0.42);
+    await expect(receiver).toHaveJSProperty("muted", true);
+    await bar.getByRole("button", { name: "Unmute receiver", exact: true }).click();
+    await expect(receiver).toHaveJSProperty("muted", false);
+    await expect(receiver).toHaveJSProperty("volume", 0.42);
+  });
+}
+
 test("autoplay refusal leaves an explicit local resume without replacing the RF session", async ({ page, request }) => {
   await page.addInitScript(() => {
     const play = HTMLMediaElement.prototype.play;

@@ -9,7 +9,7 @@ const CHIRP_START_HZ = 300;
 const CHIRP_HZ_PER_SECOND = 20;
 
 /** A rising tone, so the pitch that is heard says which second of the broadcast it is. */
-function chirpWav(seconds: number): Buffer {
+function chirpWav(seconds: number, startHz = CHIRP_START_HZ): Buffer {
   const samples = SOURCE_RATE * seconds;
   const wav = Buffer.alloc(44 + samples * 2);
   wav.write("RIFF", 0);
@@ -26,7 +26,7 @@ function chirpWav(seconds: number): Buffer {
   wav.writeUInt32LE(samples * 2, 40);
   for (let index = 0; index < samples; index += 1) {
     const t = index / SOURCE_RATE;
-    const phase = 2 * Math.PI * (CHIRP_START_HZ * t + (CHIRP_HZ_PER_SECOND / 2) * t * t);
+    const phase = 2 * Math.PI * (startHz * t + (CHIRP_HZ_PER_SECOND / 2) * t * t);
     wav.writeInt16LE(Math.round(Math.sin(phase) * 0.5 * 32767), 44 + index * 2);
   }
   return wav;
@@ -248,6 +248,72 @@ test("FM replay rewinds, pauses, saves a clip and returns to live without touchi
   await bar.getByRole("button", { name: "Stop receiver" }).click();
   await expect(bar).toHaveCount(0);
 });
+
+for (const pauseWith of ["Media Session", "replay UI"] as const) {
+  const playWith = pauseWith === "Media Session" ? "replay UI" : "Media Session";
+  test(`FM stays silent across a dial retune after ${pauseWith} pause until ${playWith} Play`, async ({ page, request }) => {
+    await page.addInitScript(() => {
+      const handlers = new Map<string, () => void>();
+      navigator.mediaSession.setActionHandler = (action, handler) => {
+        if (handler) handlers.set(action, () => handler({ action }));
+        else handlers.delete(action);
+      };
+      window.addEventListener("test-media-action", (event) => handlers.get((event as CustomEvent<string>).detail)?.());
+    });
+    const mediaKey = (action: string) => page.evaluate((detail) => window.dispatchEvent(new CustomEvent("test-media-action", { detail })), action);
+    const state = () => page.evaluate(() => navigator.mediaSession.playbackState);
+    const mp3 = (hz: number) => execFileSync("ffmpeg", ["-v", "error", "-i", "pipe:0", "-ar", "48000", "-f", "mp3",
+      "-b:a", "128k", "-flush_packets", "1", "pipe:1"], { input: chirpWav(20, hz) });
+    let broadcast = mp3(CHIRP_START_HZ);
+    await page.route("**/api/radio/sessions/*/audio*", (route) => route.fulfill({ contentType: "audio/mpeg", body: broadcast }));
+    await page.goto("/fm");
+    const dial = page.getByRole("textbox", { name: "Dial frequency in MHz" });
+    const retune = async (mhz: string) => {
+      await dial.fill(mhz);
+      await page.getByRole("button", { name: "Tune dial" }).click();
+      await expect.poll(async () => (await (await request.get(endpoint)).json()).sessions[0]?.activeStation?.freqMhz)
+        .toBe(Number(mhz));
+      await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.title)).toContain(`${mhz} MHz`);
+    };
+    await retune("99.9");
+    const bar = page.getByRole("region", { name: "Active receiver" });
+    const replay = bar.getByRole("group", { name: "FM replay" });
+    const position = replay.getByRole("slider");
+    const player = bar.locator("audio");
+    const original = await player.elementHandle();
+    const [{ id }] = (await (await request.get(endpoint)).json()).sessions;
+    await expect.poll(async () => Number(await position.getAttribute("min"))).toBeLessThan(-3);
+    await position.fill("-2");
+    await expect(replay.getByRole("status")).toHaveText("−0:02");
+    await expect.poll(async () => (await heard(page)).rms).toBeGreaterThan(0.05);
+    if (pauseWith === "Media Session") await mediaKey("pause");
+    else await replay.getByRole("button", { name: "Pause replay" }).click();
+    await expect.poll(state).toBe("paused");
+    await expect(replay.getByRole("button", { name: "Play replay" })).toBeVisible();
+    await expect.poll(async () => (await heard(page)).rms).toBeLessThan(0.001);
+
+    broadcast = mp3(1300);
+    await retune("100.5");
+    await expect(replay).toBeVisible();
+    await expect(player).toHaveCount(1);
+    expect(await original!.evaluate((el) => el.isConnected)).toBe(false);
+    await expect.poll(async () => Number(await position.getAttribute("min"))).toBeLessThan(-0.75);
+    expect((await heard(page)).rms, "the new station is decoding but must stay silent before Play").toBeLessThan(0.001);
+    await expect.poll(state).toBe("paused");
+    await expect(replay.getByRole("button", { name: "Play replay" })).toBeVisible();
+    expect(Number(await position.getAttribute("min")), "the old station buffer was discarded").toBeGreaterThan(-3);
+
+    if (playWith === "Media Session") await mediaKey("play");
+    else await replay.getByRole("button", { name: "Play replay" }).click();
+    await expect.poll(state).toBe("playing");
+    // A window straddling Play can have power but too few zero crossings.
+    await expect.poll(async () => {
+      const sample = await heard(page);
+      return sample.rms > 0.05 && sample.second > 45;
+    }, { message: "only the new station's higher tone should reach the output" }).toBe(true);
+    expect((await (await request.get(endpoint)).json()).sessions[0]).toMatchObject({ id, activeStation: { freqMhz: 100.5 } });
+  });
+}
 
 test("FM audio waits for the previous tab to go silent before taking over without resetting replay", async ({ page, context, request }) => {
   const focusKey = "hackrf-webui.receiver-output.v1";

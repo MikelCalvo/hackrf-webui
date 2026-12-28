@@ -16,15 +16,15 @@ function preference() {
 }
 
 /** For FM, attach only after loading the worklet. A failed load leaves native audio intact. */
-export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, volume: number, muted: boolean, eq: Equalizer,
-  outputGate: ReceiverOutputGate) {
+export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, volume: number, muted: boolean, paused: boolean,
+  eq: Equalizer, outputGate: ReceiverOutputGate) {
   const audio = useRef<HTMLAudioElement>(null);
   const [graph, setGraph] = useState<{ key: string; context: AudioContext; replay: AudioWorkletNode | null } | null>(null);
-  const output = useRef<{ player: HTMLAudioElement; stage: ReturnType<typeof createListeningOutput> } | null>(null);
-  const settings = useRef({ volume, muted, eq });
+  const output = useRef<{ player: HTMLAudioElement; stage: ReturnType<typeof createListeningOutput>; replay?: AudioWorkletNode } | null>(null);
+  const settings = useRef({ volume, muted, paused, eq });
   const applyOutput = useCallback((player: HTMLAudioElement, forceMute = false) => {
-    const { volume, muted, eq } = settings.current;
-    const silent = forceMute || muted || !outputGate.isAllowed();
+    const { volume, muted, paused, eq } = settings.current;
+    const silent = forceMute || muted || paused || !outputGate.isAllowed();
     if (output.current?.player === player) output.current.stage.apply(silent ? 0 : volume, eq);
     else {
       player.volume = volume;
@@ -40,9 +40,14 @@ export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, vo
     };
   }, [playerKey, outputGate, applyOutput]);
   useLayoutEffect(() => {
-    settings.current = { volume, muted, eq };
-    applyOutput(audio.current!);
-  }, [volume, muted, eq, playerKey, enabled, applyOutput]);
+    const player = audio.current!;
+    const pauseChanged = settings.current.paused !== paused;
+    settings.current = { volume, muted, paused, eq };
+    applyOutput(player);
+    if (pauseChanged && output.current?.player === player) {
+      output.current.replay?.port.postMessage({ type: paused ? "pause" : "play" });
+    }
+  }, [volume, muted, paused, eq, playerKey, enabled, applyOutput]);
 
   // Avoid rerouting native radio if it is flat. Once routed, keep the same
   // graph until the element is replaced (a MediaElementSource cannot be undone).
@@ -61,16 +66,16 @@ export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, vo
       try {
         if (canReplay) await context.audioWorklet.addModule("/fm-replay.js");
         if (disposed || context.state !== "running") return;
+        const { volume, muted, paused, eq } = settings.current;
         if (canReplay) processor = new AudioWorkletNode(context, "fm-replay", {
-          outputChannelCount: [1], processorOptions: { seconds: preference() },
+          outputChannelCount: [1], processorOptions: { seconds: preference(), paused },
         });
         const stage = createListeningOutput(context);
-        const { volume, muted, eq } = settings.current;
-        stage.apply(muted || !outputGate.isAllowed() ? 0 : volume, eq);
+        stage.apply(muted || paused || !outputGate.isAllowed() ? 0 : volume, eq);
         processor?.connect(stage.input);
         const source = context.createMediaElementSource(player);
         source.connect(processor ?? stage.input);
-        output.current = { player, stage };
+        output.current = { player, stage, replay: processor };
         // The element must feed the FM ring at full level. EQ, ducking and tab
         // coordination affect only output; exported samples bypass them all.
         player.volume = 1;
@@ -78,6 +83,7 @@ export function useFmReplay(playerKey: string, fm: boolean, enabled: boolean, vo
         if (processor) processor.onprocessorerror = () => {
           source.disconnect();
           source.connect(stage.input);
+          if (output.current?.player === player) output.current.replay = undefined;
           setGraph({ key: playerKey, context, replay: null });
         };
         setGraph({ key: playerKey, context, replay: processor ?? null });
@@ -124,7 +130,9 @@ function download(samples: Int16Array[], rate: number, frequency: number, start:
 
 type Selection = { from: number; to: number };
 
-export function FmReplay({ node, frequency }: { node: AudioWorkletNode; frequency: number }) {
+export function FmReplay({ node, frequency, paused, setPaused }: {
+  node: AudioWorkletNode; frequency: number; paused: boolean; setPaused: (paused: boolean) => void;
+}) {
   const rate = node.context.sampleRate;
   const [status, setStatus] = useState(empty);
   const [seconds, setSeconds] = useState(preference);
@@ -140,6 +148,10 @@ export function FmReplay({ node, frequency }: { node: AudioWorkletNode; frequenc
   const delay = Math.round(behind * 10) / 10;
   const label = status.live ? "LIVE" : behind < 0.5 ? "−0:00" : formatReplayOffset(behind);
   const send = (type: string, values = {}) => node.port.postMessage({ type, ...values });
+  function goLive() {
+    send("live");
+    setPaused(false);
+  }
 
   useEffect(() => {
     const onMessage = ({ data }: MessageEvent) => {
@@ -213,21 +225,21 @@ export function FmReplay({ node, frequency }: { node: AudioWorkletNode; frequenc
   return <>
     <button type="button" className="fm-fold" aria-label="Replay controls" aria-expanded={open}
       onClick={() => { setOpen(!open); setClip(null); }}>
-      <RadioIcon name={status.paused ? "pause" : "rewind"} />{label}
+      <RadioIcon name={paused ? "pause" : "rewind"} />{label}
     </button>
     <div role="group" aria-label="FM replay" className="fm-replay" data-expanded={open}>
       <div className="fm-steps">
         <button type="button" aria-label="Back 30 seconds" disabled={!status.available} onClick={() => seek(behind + 30)}>−30</button>
         <button type="button" aria-label="Back 10 seconds" disabled={!status.available} onClick={() => seek(behind + 10)}>−10</button>
-        <button type="button" aria-label={status.paused ? "Play replay" : "Pause replay"} className="fm-pause"
-          onClick={() => send(status.paused ? "play" : "pause")}><RadioIcon name={status.paused ? "play" : "pause"} /></button>
+        <button type="button" aria-label={paused ? "Play replay" : "Pause replay"} className="fm-pause"
+          onClick={() => setPaused(!paused)}><RadioIcon name={paused ? "play" : "pause"} /></button>
         <button type="button" aria-label="Forward 10 seconds" disabled={!status.behind} onClick={() => seek(behind - 10)}>+10</button>
-        <button type="button" aria-label="Go live" disabled={status.live} onClick={() => send("live")} className="fm-live">
+        <button type="button" aria-label="Go live" disabled={status.live && !paused} onClick={goLive} className="fm-live">
           Go live
         </button>
       </div>
       <div className="fm-timeline">
-        {status.paused && <span className="fm-paused">Paused</span>}
+        {paused && <span className="fm-paused">Paused</span>}
         <span role="status" aria-live="off" data-live={status.live}>{label}</span>
         <span title="Buffered audio">{formatClock(available)}</span>
         <input aria-label="Replay position" type="range" min={-Math.round(available * 10) / 10} max="0" step="0.1" value={-delay}

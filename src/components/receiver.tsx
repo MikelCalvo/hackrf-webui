@@ -112,7 +112,8 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
   const output = listeningOutput(volume, muted || mediaPaused, ducked, ownsOutput);
   // Feed user preferences to the player independently of React's focus state.
   // The synchronous output gate handles focus even between React commits.
-  const { audio, replay, context } = useFmReplay(playerKey, isFm, enabled && (!isFm || !!station), output.volume, muted || mediaPaused, eq, outputGate);
+  // Pause belongs to local listening, not to the station-specific replay buffer.
+  const { audio, replay, context } = useFmReplay(playerKey, isFm, enabled && (!isFm || !!station), output.volume, muted, mediaPaused, eq, outputGate);
   const sink = useReceiverSink(audio, context, playerKey);
   const resumeAudio = useCallback(() => {
     claimOutput();
@@ -124,7 +125,7 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
   const confirmedLabel = confirmed && ("name" in confirmed ? confirmed.name : confirmed.label);
   const title = confirmed ? [...new Set([confirmedLabel, `${confirmed.freqMhz} MHz`].filter(Boolean))].join(" · ") : moduleName(session.module);
   const mediaSupported = useReceiverMediaSession(title, ownsOutput && enabled && !!source && (!isFm || !!station),
-    replay, mediaPaused || muted, setMediaPaused, resumeAudio);
+    mediaPaused || (!replay && muted), setMediaPaused, resumeAudio);
   const [capabilities, setCapabilities] = useState({ fm: false, native: false });
   useEffect(() => {
     const supported = typeof window.AudioContext === "function";
@@ -166,7 +167,7 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
   }, [session.id]);
   const audioModule = session.kind !== "ais" && session.kind !== "adsb";
   const listenHere = enabled && !ownsOutput;
-  const showListen = audioModule && (!enabled || resume || listenHere || mediaPaused);
+  const showListen = audioModule && (!enabled || resume || listenHere || (mediaPaused && !replay));
   const listenLabel = listenHere ? "Listen in this tab" : "Resume receiver audio";
   const state = offline ? "Reconnecting" : scanning && session.state === "monitoring" ? "Scanning" : session.state;
   const name = moduleName(session.module);
@@ -183,7 +184,7 @@ function ReceiverBar({ session, listen, ownsOutput, claimOutput, outputGate, duc
         {recording && <b className="mr-2 text-rose-300">REC</b>}{state}
       </span>
       <audio key={playerKey} ref={audio} preload="none" onError={() => setResume(true)} onEnded={() => setResume(true)} />
-      {station && replay && freq ? <FmReplay key={`replay:${station}`} node={replay} frequency={freq} />
+      {station && replay && freq ? <FmReplay key={`replay:${station}`} node={replay} frequency={freq} paused={mediaPaused} setPaused={setMediaPaused} />
         : isFm && enabled && capabilities.fm && !resume && (
           <div className="fm-replay fm-replay-placeholder" aria-hidden="true" data-expanded="false">
             {session.seeking ? "Searching FM…" : session.pendingStation ? "Tuning…" : "Live FM"}
@@ -266,12 +267,17 @@ export function ReceiverProvider({ children }: { children: ReactNode }) {
   }, []);
   const changePreference = useCallback((patch: Partial<ListeningPreference>) => {
     if (!activeModule) return;
-    let stored: ListeningPreferences = {};
-    try { stored = parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY)); } catch { /* Optional storage. */ }
-    const next = { ...stored, ...preferencesRef.current, [activeModule]: { ...listeningPreference(preferencesRef.current, activeModule), ...patch } };
+    const merge = (base: ListeningPreferences): ListeningPreferences => ({
+      ...base, [activeModule]: { ...listeningPreference(base, activeModule), ...patch },
+    });
+    let next: ListeningPreferences;
+    try {
+      // A different tab may have edited other fields since our last read.
+      next = merge(parseListeningPreferences(localStorage.getItem(LISTENING_PREFS_KEY)));
+      localStorage.setItem(LISTENING_PREFS_KEY, JSON.stringify(next));
+    } catch { next = merge(preferencesRef.current); }
     preferencesRef.current = next;
     setPreferences(next);
-    try { localStorage.setItem(LISTENING_PREFS_KEY, JSON.stringify(next)); } catch { /* Optional storage. */ }
   }, [activeModule]);
   const setMuted = useCallback((muted: boolean) => changePreference({ muted }), [changePreference]);
   const { ownsOutput, claimOutput, release, outputGate } = useReceiverAudioFocus();

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export function useReceiverMediaSession(title: string, active: boolean, replay: AudioWorkletNode | null,
+export function useReceiverMediaSession(title: string, active: boolean,
   paused: boolean, setPaused: (paused: boolean) => void, resume: () => void) {
   const [supported, setSupported] = useState(false);
   useEffect(() => {
@@ -12,13 +12,8 @@ export function useReceiverMediaSession(title: string, active: boolean, replay: 
       setSupported(typeof media.setActionHandler === "function");
       return;
     }
-    const toggle = (pause: boolean) => {
-      if (replay) replay.port.postMessage({ type: pause ? "pause" : "play" });
-      else setPaused(pause);
-      if (!pause) resume();
-    };
     const actions = [
-      ["play", () => toggle(false)], ["pause", () => toggle(true)], ["stop", () => toggle(true)],
+      ["play", resume], ["pause", () => setPaused(true)], ["stop", () => setPaused(true)],
     ] as const;
     const installed: MediaSessionAction[] = [];
     for (const [action, handler] of actions) {
@@ -31,21 +26,14 @@ export function useReceiverMediaSession(title: string, active: boolean, replay: 
       media.metadata = null;
       media.playbackState = "none";
     };
-  }, [active, replay, setPaused, resume]);
+  }, [active, setPaused, resume]);
   useEffect(() => {
     if (active && navigator.mediaSession && window.MediaMetadata) {
       navigator.mediaSession.metadata = new MediaMetadata({ title, artist: "HackRF WebUI" });
     }
-  }, [active, title, replay, setPaused, resume]);
+  }, [active, title, setPaused, resume]);
   useEffect(() => {
-    if (!active || !navigator.mediaSession) return;
-    const media = navigator.mediaSession;
-    if (!replay) { media.playbackState = paused ? "paused" : "playing"; return; }
-    const status = ({ data }: MessageEvent) => {
-      if (data.type === "status") media.playbackState = data.paused ? "paused" : "playing";
-    };
-    replay.port.addEventListener("message", status);
-    return () => replay.port.removeEventListener("message", status);
-  }, [active, paused, replay, setPaused, resume]);
+    if (active && navigator.mediaSession) navigator.mediaSession.playbackState = paused ? "paused" : "playing";
+  }, [active, paused, setPaused, resume]);
   return supported;
 }

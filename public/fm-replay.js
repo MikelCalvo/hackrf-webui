@@ -144,6 +144,7 @@ if (typeof scope.registerProcessor === "function") {
       const rate = scope.sampleRate;
       const seconds = Number(options?.processorOptions?.seconds) || 120;
       this.ring = new ReplayRing(Math.round(seconds * rate), { fadeFrames: Math.round(rate * 0.008) });
+      if (options?.processorOptions?.paused) this.ring.pause();
       this.mix = new Float32Array(128);
       this.blocks = 0;
       this.reportEvery = Math.max(1, Math.round(rate / 128 / 5));
