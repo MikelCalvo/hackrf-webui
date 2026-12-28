@@ -42,6 +42,8 @@ Use the two panel buttons to open or hide the sides of each radio workspace. Dra
 
 FM station search accepts a name or frequency, including `88,9` and `88.9 MHz`. To listen without a catalog, enter a frequency on the dial and press **Tune**. Drag the scale, turn the mouse wheel over it or use the arrow keys to move in 50, 100 or 200 kHz steps. During FM reception, the double arrows seek a signal in either direction. Seeking clears replay. [How seek and signal readings work](docs/runtime.md#fm-dial-and-signal-quality).
 
+**RDS** reads the live FM broadcast, not the station catalog. A station may send a short name (PS), RadioText, program type, alternative frequencies or RT+ song tags. Reception and the transmitted fields vary. [How RDS works](docs/runtime.md#live-fm-rds).
+
 While listening to FM, use **−10**, **−30** or the timeline to replay recent audio. Pause listening without stopping reception, select **Go live** to catch up or **Clip** to download a WAV. On a phone, tap the rewind icon in the RX bar first. [Buffer length, browser support and clip selection](docs/runtime.md#fm-replay).
 
 Press **Ctrl+K** (⌘K on Mac) or choose the magnifying glass to open the command palette. Search the selected or configured country's FM catalog, saved FM, Airband and Maritime presets, built-in channels including PMR, or saved recordings. Try `99,9` or `Open spectrum`. Use ↑/↓ then Enter to run a command, or Escape to cancel. Searching alone never tunes the receiver.

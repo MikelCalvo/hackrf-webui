@@ -50,6 +50,14 @@ Read the meter below the spectrum controls while FM is active:
 
 In **Station details**, edit LNA, VGA and audio gain, then choose **Apply to live FM**. This restarts the stream and resets replay. The comparison uses the preceding RF level on that frequency. Loading a named profile edits the controls without starting reception. Up to 20 profiles are saved in this browser; saving the same name replaces that profile.
 
+### Live FM RDS
+
+Tune a broadcast station and give it a few seconds. The short name (PS) can change as the broadcaster cycles through messages. RadioText may take longer: the receiver needs several groups to put the message together. The program identifier (PI) is a hexadecimal code and the program type (PTY) uses the European RDS labels. Alternative frequencies (AF) are announcements, not signal measurements. The receiver never retunes to them automatically. Artist and title require explicit RadioText Plus (RT+) tags; a line of plain text is not proof of either.
+
+This information comes from the **live** frequency, even when listening to earlier audio. It does not rename a preset, change the catalog or travel with a WAV clip. A weak signal can give clear audio but no usable RDS. Missing information does not mean the station isn't transmitting it.
+
+The native WFM receiver taps the 57 kHz subcarrier in the 500 kHz FM multiplex before filtering the mono audio. It uses the existing IQ stream, not a second USB connection or an online lookup. With telemetry enabled (`-R`), only groups with all four checkwords and the correct block offsets reach the server. Exploratory seek steps are excluded. If you reuse an older native binary, rebuild it with `npm run build:native` before testing RDS. Do not rebuild underneath a running receiver.
+
 ### FM replay
 
 During a native FM retune, playback waits for the receiver to confirm the new frequency. A rejected change resumes the previous station live. If no reply arrives within five seconds, the RX strip reports the missing confirmation instead of guessing the frequency. A late reply can still settle the change. Selecting the station again after that warning opens a fresh audio stream in the same session.
