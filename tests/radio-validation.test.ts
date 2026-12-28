@@ -109,3 +109,12 @@ test("validateUpdateRadioSessionRequest rejects malformed narrowband patches", (
   });
   assert.equal(valid.ok, true);
 });
+
+test("seek is an exclusive FM operation, with explicit direction or cancellation", () => {
+  for (const seek of [1, -1, 0]) {
+    assert.deepEqual(validateUpdateRadioSessionRequest({ seek }, { module: "fm" }), { ok: true, value: { seek } });
+    assert.equal(validateUpdateRadioSessionRequest({ seek }, { module: "pmr" }).ok, false);
+    assert.equal(validateUpdateRadioSessionRequest({ seek, controls }, { module: "fm" }).ok, false);
+  }
+  for (const seek of ["1", false, null, 2]) assert.equal(validateUpdateRadioSessionRequest({ seek }, { module: "fm" }).ok, false);
+});

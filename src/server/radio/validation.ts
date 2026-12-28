@@ -487,6 +487,13 @@ export function validateUpdateRadioSessionRequest(
 
   const patch: Partial<UpdateFmSessionRequest & UpdateNarrowbandSessionRequest & { frontEnd: MorseFrontEnd }> = {};
   const sessionModule = context.module;
+  if (value.seek !== undefined) {
+    if (sessionModule !== "fm" || Object.keys(value).length !== 1 ||
+      (value.seek !== 1 && value.seek !== -1 && value.seek !== 0)) {
+      return invalid("FM seek requires a direction (1, -1) or cancellation (0) without other changes.");
+    }
+    return ok<UpdateFmSessionRequest>({ seek: value.seek });
+  }
 
   if (value.controls !== undefined) {
     const controls = validateControls(value.controls);

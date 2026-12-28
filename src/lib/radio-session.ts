@@ -139,6 +139,8 @@ export type FmSessionSnapshot = {
   startedAt: string;
   updatedAt: string;
   controls: AudioControls;
+  seeking?: 1 | -1 | null;
+  seekMessage?: string;
   activeStation: RadioSessionFmStation | null;
   pendingStation: RadioSessionFmStation | null;
   streamId: string | null;
@@ -255,6 +257,7 @@ export type UpdateMorseSessionRequest = UpdateNarrowbandSessionRequest & {
 };
 
 export type UpdateFmSessionRequest = {
+  seek?: -1 | 0 | 1;
   controls?: AudioControls;
   station?: RadioSessionFmStation;
 };

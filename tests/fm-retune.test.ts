@@ -212,3 +212,83 @@ test("raw ADC counters are optional and cannot be carried across retune", async 
   stderr.write("LEVEL rms=0.1 peak=2 rf=12.8\n");
   assert.equal(hardware()?.telemetry?.clipped, undefined);
 });
+
+// Node's MockTimers advances Date once per tick, including all callbacks
+// it flushes. Preserve separate report timestamps and native ACK deadlines.
+function stepClock(t: TestContext, ms: number) {
+  for (let elapsed = 0; elapsed < ms; elapsed += 100) t.mock.timers.tick(100);
+}
+
+test("FM seek confirms a persistent signal, preserves stream and keeps only a final station", async (t) => {
+  const { fm, current, streamId } = await simulatedFm(t);
+  stepClock(t, 900);
+  await fm.update({ seek: 1 });
+  assert.equal(current().seeking, 1);
+  assert.equal(current().audioAvailable, false);
+  stepClock(t, 2400);
+  assert.equal(current().seeking, null);
+  assert.equal(current().activeStation?.freqMhz, 100.5);
+  assert.equal(current().streamId, streamId);
+  assert.equal(current().audioAvailable, true);
+  await fm.update({ seek: -1 });
+  stepClock(t, 2400);
+  assert.equal(current().activeStation?.freqMhz, 99.9);
+});
+
+test("cancel before seeking is a no-op on RF; a user tune supersedes a pending search", async (t) => {
+  const { fm, current, hardware } = await simulatedFm(t);
+  await fm.update({ seek: 1 });
+  await fm.update({ seek: 0 });
+  stepClock(t, 1800);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(hardware()?.freqHz, 99_900_000);
+  await fm.update({ seek: -1 });
+  await fm.update({ station: next });
+  stepClock(t, 2400);
+  assert.deepEqual(current().activeStation, next);
+  assert.equal(current().seeking, null);
+});
+
+test("cancel during a probe waits for acknowledgement, restores origin and ignores stale frames", async (t) => {
+  const { fm, current, hardware, confirm, stdin } = await nativeCommands(t);
+  const { hackrfService } = await import("@/server/hackrf");
+  t.mock.method(hackrfService, "getSpectrumFeed", () => ({ frame: null, owner: "audio", stream: null, state: "waiting", message: "" }));
+  await fm.update({ seek: 1 });
+  stepClock(t, 2100);
+  const probe = hardware()?.pendingFreqHz;
+  assert.ok(probe && probe > 99_900_000);
+  assert.ok(current().pendingStation?.id.startsWith("seek:"));
+  await fm.update({ seek: 0 });
+  assert.equal(stdin.read().toString(), `FREQ ${probe}\n`);
+  confirm(probe / 1e6);
+  stepClock(t, 600);
+  assert.equal(hardware()?.pendingFreqHz, 99_900_000);
+  confirm(99.9);
+  stepClock(t, 1200);
+  assert.equal(current().seeking, null);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(current().audioAvailable, true);
+});
+
+test("a missing ACK ends automatic seek without further RF writes and allows explicit retry", async (t) => {
+  const { fm, current, stdin } = await nativeCommands(t);
+  await fm.update({ seek: 1 });
+  stepClock(t, 9000);
+  assert.equal(current().state, "error");
+  assert.equal(current().seeking, null);
+  assert.equal(stdin.read().toString().trim().split("\n").length, 1);
+  await fm.update({ station: first });
+  assert.equal(current().state, "active");
+});
+
+test("no signal scan is finite and returns to the original frequency", async (t) => {
+  const { fm, current } = await simulatedFm(t);
+  const { hackrfService } = await import("@/server/hackrf");
+  t.mock.method(hackrfService, "getSpectrumFeed", () => ({ frame: null, owner: "audio", stream: null, state: "waiting", message: "" }));
+  await fm.update({ seek: -1 });
+  stepClock(t, 40_000);
+  assert.equal(current().seeking, null);
+  assert.deepEqual(current().activeStation, first);
+  assert.equal(current().audioAvailable, true);
+  assert.match(current().seekMessage ?? "", /no signal/i);
+});
