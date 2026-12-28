@@ -320,6 +320,12 @@ test.describe("compact survey panel", () => {
     const close = panel.getByRole("button", { name: "Close FM band explorer" });
     expect((await close.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     await page.screenshot({ path: info.outputPath("survey-mobile-320.png") });
+    const ticks = panel.locator(".fm-scan-axis span");
+    const heights = await ticks.evaluateAll((elements) => elements.map((el) => el.getBoundingClientRect().height));
+    expect(heights.length).toBe(5);
+    expect(Math.max(...heights)).toBeLessThanOrEqual(16);
+    await panel.getByRole("button", { name: "Listen to 106.30 MHz" }).click({ trial: true });
+    await expect(close).toBeInViewport();
     await close.tap();
     await expect(launcher(page)).toBeFocused();
     await launcher(page).tap();
