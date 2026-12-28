@@ -315,7 +315,10 @@ static void emit_spectrum_frame(stream_state_t* state)
 
         for (n = 0; n < SPECTRUM_WINDOW_SIZE; n++) {
             int idx = (int) ((state->spectrum_pos + (uint32_t) n) % SPECTRUM_WINDOW_SIZE);
-            double angle = -2.0 * M_PI * (double) (k * n) / (double) SPECTRUM_WINDOW_SIZE;
+            // The complex multiply below already conjugates the phasor.
+            // WFM survey offsets must increase from left to right.
+            double angle = (state->mode == DEMOD_WFM ? 2.0 : -2.0) * M_PI
+                * (double) (k * n) / (double) SPECTRUM_WINDOW_SIZE;
             double win = 0.54 - 0.46 * cos((2.0 * M_PI * (double) n) / (double) (SPECTRUM_WINDOW_SIZE - 1));
             double sample_re = state->spectrum_i[idx] * win;
             double sample_im = state->spectrum_q[idx] * win;
