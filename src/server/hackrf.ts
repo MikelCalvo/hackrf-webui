@@ -201,7 +201,7 @@ function getHackrfInfo(observation: UsbLinkObservation, allowProbe: boolean): Ha
 function captureDeviceIdentity(observation: UsbLinkObservation, info: HackrfInfo | null) {
   const serial = info?.info.serial?.replace(/\s+/g, "");
   return {
-    label: observation.identity ? "HackRF One" : hackrfProductLabel(info?.info.board),
+    label: observation.identity ? "HackRF One" : hackrfProductLabel(info?.info.board) || null,
     serial: serial ? (serial.length <= 12 ? serial : `${serial.slice(0, 6)}..${serial.slice(-6)}`) : null,
     firmware: info?.info.firmware ?? null,
     hardware: info?.info.hardware ?? null,
@@ -430,7 +430,8 @@ class HackRFService {
     }
     return {
       state, message, cliAvailable, binaryAvailable, ffmpegAvailable, binaryPath, activeStream, usbLink,
-      product: hackrfProductLabel(parsed?.board), firmware: parsed?.firmware ?? "", hardware: parsed?.hardware ?? "", serial: parsed?.serial ? "[redacted]" : "",
+      product: hackrfProductLabel(parsed?.board) || (usb.identity ? "HackRF One" : ""),
+      firmware: parsed?.firmware ?? "", hardware: parsed?.hardware ?? "", serial: parsed?.serial ? "[redacted]" : "",
     };
   }
 

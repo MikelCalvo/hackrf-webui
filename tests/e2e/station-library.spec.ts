@@ -189,6 +189,6 @@ test("a signal found on the dial can be starred on mobile and seen on another di
     expect(state.recents[0]).toMatchObject({ freqHz: 100_500_000, module: "fm" });
     expect(state.recents.some((row: { sourceId: string }) => row.sourceId.startsWith("seek:"))).toBe(false);
     expect(await owner()).toMatchObject({ id, streamId, activeStation: { freqMhz: 100.5 } });
-    await expect(page.getByRole("link", { name: /^USB link:/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^USB link:/ })).toBeVisible();
   } finally { await other.close(); }
 });

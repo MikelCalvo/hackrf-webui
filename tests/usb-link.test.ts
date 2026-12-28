@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import Module, { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -80,4 +81,73 @@ test("a disappearing device or same-port reenumeration during the read cannot pu
     assert.equal(after.link.state, replace ? "degraded" : "disconnected");
     assert.notEqual(after.identity, before.identity);
   }
+});
+
+// Redirect only the Linux USB filesystem boundary. The native status code,
+// enumeration, metadata cache, and CLI parser still run end to end.
+async function nativeStatusFixture(t: TestContext) {
+  const { root, add } = fixture(t);
+  const sysfs = "/sys/bus/usb/devices";
+  const bin = path.join(root, "bin");
+  mkdirSync(bin);
+  for (const [command, script] of Object.entries({
+    ffmpeg: "exit 0",
+    hackrf_info: "printf '%s\\n' 'Board ID Number: 2 (HackRF One)' 'Firmware Version: test-fw'",
+  })) {
+    writeFileSync(path.join(bin, command), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  }
+  for (const [name, value] of Object.entries({
+    PATH: bin,
+    HACKRF_WEBUI_NATIVE_BIN: path.join(bin, "hackrf_info"),
+    HACKRF_WEBUI_SIMULATOR: "0",
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous; });
+  }
+  let inaccessible = false;
+  for (const name of ["readdirSync", "readFileSync"] as const) {
+    t.mock.method(fs, name, new Proxy(fs[name], {
+      apply(original, thisArg, [file, ...args]) {
+        if (typeof file === "string" && (file === sysfs || file.startsWith(`${sysfs}/`))) {
+          if (inaccessible) throw Object.assign(new Error("fixture permission denied"), { code: "EACCES" });
+          file = root + file.slice(sysfs.length);
+        }
+        return Reflect.apply(original, thisArg, [file, ...args]);
+      },
+    }));
+  }
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const loader = Module as typeof Module & { _load: (id: string, parent: unknown, isMain: boolean) => unknown };
+  const load = loader._load;
+  t.mock.method(loader, "_load", (id: string, parent: unknown, isMain: boolean) =>
+    id === "server-only" ? {} : load.call(loader, id, parent, isMain));
+  const { hackrfService } = await import("@/server/hackrf");
+  return { add, status: (probe = true) => hackrfService.getStatus(probe), denyAccess: () => { inaccessible = true; } };
+}
+
+test("native status removes model and cached firmware when sysfs becomes ambiguous", async (t) => {
+  const { add, status } = await nativeStatusFixture(t);
+  add("1-1");
+  assert.equal(status().firmware, "test-fw");
+  assert.equal(status().product, "HackRF One");
+  add("1-2", "480", "5", "604b");
+  const unknown = status();
+  assert.equal(unknown.usbLink?.state, "unknown");
+  assert.equal(unknown.product, "");
+  assert.equal(unknown.firmware, "");
+});
+
+test("native status keeps the identified model without speed or CLI metadata, but not without sysfs access", async (t) => {
+  const { add, status, denyAccess } = await nativeStatusFixture(t);
+  add("1-1", "", "6");
+  const identified = status(false);
+  assert.equal(identified.usbLink?.state, "unknown");
+  assert.equal(identified.firmware, "");
+  assert.equal(identified.product, "HackRF One");
+  denyAccess();
+  const unknown = status();
+  assert.equal(unknown.usbLink?.state, "unknown");
+  assert.equal(unknown.product, "");
 });

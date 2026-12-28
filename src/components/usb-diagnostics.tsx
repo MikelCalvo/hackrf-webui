@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CLS_BTN_GHOST, CLS_BTN_PRIMARY } from "@/components/module-ui";
-import { useUsbStatus } from "@/components/usb-status";
+import { UsbLinkFields, useUsbStatus } from "@/components/usb-status";
 import { apiFetch } from "@/lib/api-client";
 import type { UsbThroughputResult } from "@/lib/types";
 import { usbLinkStateLabel } from "@/lib/usb-link";
@@ -91,14 +91,6 @@ export function UsbDiagnostics() {
   }
 
   const results = result?.measurement;
-  const fields = [
-    ["Device", link?.state === "disconnected" ? "Not detected" : hardware?.product || "Unavailable"],
-    ["Hardware revision", link?.state === "disconnected" ? "Unavailable" : hardware?.hardware || "Unavailable"],
-    ["Firmware", link?.state === "disconnected" ? "Unavailable" : hardware?.firmware || "Unavailable"],
-    ["Negotiated speed", link?.speedMbps == null ? "Unavailable" : `${number.format(link.speedMbps)} Mb/s`],
-    ["Configured RX sample rate", link?.sampleRateHz == null ? "Unavailable" : `${number.format(link.sampleRateHz / 1e6)} MS/s`],
-    ["Nominal RX IQ payload", link?.nominalBytesPerSecond == null ? "Unavailable" : `${number.format(link.nominalBytesPerSecond / 1e6)} MB/s`],
-  ];
   return (
     <section id="usb-link" className="scroll-mt-4 rounded-3xl border border-white/10 bg-white/[0.03] p-5" aria-labelledby="usb-link-heading">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -107,11 +99,9 @@ export function UsbDiagnostics() {
           {link ? usbLinkStateLabel(link.state) : "Status unavailable"}{link?.source === "simulator" ? " · Simulator" : ""}
         </span>
       </div>
-      <dl className="my-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 xl:grid-cols-6">
-        {fields.map(([label, value]) => <div key={label} className="min-w-0"><dt className="text-xs text-[var(--muted)]">{label}</dt><dd className="break-words font-mono">{value}</dd></div>)}
-      </dl>
+      <UsbLinkFields status={hardware} showRevision className="my-3 sm:grid-cols-3 xl:grid-cols-6" />
       <p className="text-sm text-[var(--muted)]">Negotiated USB speed is not measured throughput or a guarantee of stable reception.</p>
-      {link?.state === "degraded" ? <p className="mt-1 text-sm text-amber-100">This HackRF One negotiated below USB High-Speed. Check the cable, port and any hub.</p> : null}
+      {link?.state === "degraded" ? <p className="mt-1 text-sm text-amber-100">The USB link negotiated below High-Speed. Check the cable, port and any hub.</p> : null}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button type="button" className={CLS_BTN_PRIMARY} onClick={() => void run()} disabled={pending || link?.testAvailability !== "available"}>
           Run RX throughput test

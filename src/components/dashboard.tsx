@@ -1517,7 +1517,7 @@ export function Dashboard({
               hardwareMeta.pulse && "animate-pulse",
             )}
           />
-          <span className="truncate">{hardware?.product || "HackRF One"}</span>
+          <span className="truncate">{hardware?.product || "Device unavailable"}</span>
         </div>
 
         {hardware?.state === "connected" && hardware.firmware ? (

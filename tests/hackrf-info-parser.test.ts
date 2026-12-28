@@ -8,8 +8,12 @@ test("hackrfProductLabel strips the numeric board ID prefix for display", () => 
   assert.equal(hackrfProductLabel("4 (HackRF One)"), "HackRF One");
   assert.equal(hackrfProductLabel("5 (HackRF Pro)"), "HackRF Pro");
   assert.equal(hackrfProductLabel("HackRF One"), "HackRF One");
-  assert.equal(hackrfProductLabel(""), "HackRF One");
-  assert.equal(hackrfProductLabel(undefined), "HackRF One");
+});
+
+test("hackrfProductLabel does not invent a model without a board name", () => {
+  for (const board of [undefined, null, "", "  ", "2", "2 ( )", "2 ()"]) {
+    assert.equal(hackrfProductLabel(board), "", `board: ${JSON.stringify(board)}`);
+  }
 });
 
 test("parseHackrfInfoOutput preserves firmware values containing colons", () => {
