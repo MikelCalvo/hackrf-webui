@@ -894,6 +894,11 @@ class HackRFService {
     return simulatedAudio.stream;
   }
 
+  // A read of the owned stream only: no USB/hackrf_info probes for telemetry.
+  peekActiveStream(): Pick<StreamSessionSnapshot, "id" | "phase"> | null {
+    return this.activeStream ? this.activeStream.session : null;
+  }
+
   private activeSnapshot(): StreamSessionSnapshot | null {
     if (!this.activeStream) {
       return null;

@@ -40,6 +40,8 @@ While listening to FM, use **−10**, **−30** or the timeline to replay recent
 
 Press **Ctrl+K** (⌘K on Mac) or choose the magnifying glass to open the command palette. Search the selected or configured country's FM catalog, browser presets, PMR, Airband and Maritime channels, or saved recordings. Try `99,9` or `Open spectrum`. Use ↑/↓ then Enter to run a command, or Escape to cancel. Searching alone never tunes the receiver.
 
+Choose the clock in the header for **While you were away**. Check new and pending captures, storage, receiver time and errors, then open the same window in SIGINT. **Mark seen** sets the next starting point on this browser. [How the summary is counted](docs/runtime.md#activity-and-search).
+
 ## SIGINT workspace
 
 `/sigint` is the analysis layer above the live radio modules. It is designed to let you leave a scanner running, come back later and review what actually happened.

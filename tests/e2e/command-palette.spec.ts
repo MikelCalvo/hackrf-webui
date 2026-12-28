@@ -220,6 +220,7 @@ test("capture search queries read-only metadata and transcript text, then naviga
     expect(sqlite.prepare("SELECT id FROM analysis_jobs WHERE capture_session_id = ?").all(id)).toEqual([]);
     await query(page).press("Enter");
     await expect(page).toHaveURL(`/sigint?capture=${id}`);
+    await expect(page.getByTestId("sigint-evidence-detail").getByRole("heading", { name: "Quartz test capture" })).toBeVisible();
     expect(writes).toEqual([]);
   } finally {
     sqlite.prepare("DELETE FROM capture_sessions WHERE id = ?").run(id);

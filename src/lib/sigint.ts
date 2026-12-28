@@ -1,3 +1,4 @@
+import type { SavedCaptureWindow } from "@/lib/activity-summary";
 import { apiFetch } from "@/lib/api-client";
 import type {
   AdsbTrackHistoryResponse,
@@ -104,6 +105,7 @@ export type SigintCaptureSummary = {
   freqMhz: number | null;
   demodMode: AudioDemodMode | null;
   startedAt: string;
+  savedAtMs?: number;
   endedAt: string | null;
   durationMs: number | null;
   reviewStatus: SigintReviewStatus;
@@ -193,6 +195,8 @@ export type SigintCaptureListFilters = {
   q: string;
   limit: number;
   offset?: number;
+  savedWindow?: SavedCaptureWindow;
+  captureId?: string;
 };
 
 export type SigintReviewUpdateInput = {
@@ -264,6 +268,11 @@ export async function fetchSigintCaptures(
   }
 
   if (filters.offset) params.set("offset", String(filters.offset));
+  if (filters.savedWindow) {
+    params.set("savedFrom", String(filters.savedWindow.fromMs));
+    params.set("savedBefore", String(filters.savedWindow.toMs));
+  }
+  if (filters.captureId) params.set("capture", filters.captureId);
 
   const response = await apiFetch(`/api/sigint/captures?${params.toString()}`, {
     cache: "no-store",

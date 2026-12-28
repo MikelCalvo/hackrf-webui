@@ -1,3 +1,4 @@
+import { isSavedCaptureWindow, parseActivityTimestamp, type SavedCaptureWindow } from "@/lib/activity-summary";
 import type {
   SigintAnalysisFilter,
   SigintCaptureListFilters,
@@ -12,10 +13,35 @@ export type SigintFilterViewId =
   | "raw-iq";
 
 export type SigintFilterChip = {
-  id: "query" | "reviewStatus" | "analysis" | "hasAudio" | "hasRawIq";
+  id: "query" | "reviewStatus" | "analysis" | "hasAudio" | "hasRawIq" | "savedWindow" | "captureId";
   label: string;
   clear: (filters: SigintCaptureListFilters) => SigintCaptureListFilters;
 };
+
+function validCaptureId(id: unknown): id is string {
+  return typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id);
+}
+
+export function parseSigintScope(params: Pick<URLSearchParams, "getAll">): {
+  savedWindow?: SavedCaptureWindow;
+  captureId?: string;
+} | null {
+  const from = params.getAll("savedFrom");
+  const to = params.getAll("savedBefore");
+  const ids = params.getAll("capture");
+  const captureId = ids[0];
+  if (ids.length > 1 || (ids.length === 1 && !validCaptureId(captureId))) return null;
+  const scope = captureId ? { captureId } : {};
+  if (!from.length && !to.length) return scope;
+  if (from.length !== 1 || to.length !== 1) return null;
+  const savedWindow = { fromMs: parseActivityTimestamp(from[0]), toMs: parseActivityTimestamp(to[0]) };
+  return isSavedCaptureWindow(savedWindow) ? { ...scope, savedWindow } : null;
+}
+
+export function formatSigintSavedWindow(window: SavedCaptureWindow): string {
+  const format = (at: number) => new Date(at).toISOString().replace("T", " ").replace(/Z$/, "");
+  return `${format(window.fromMs)} → ${format(window.toMs)} UTC`;
+}
 
 export type SigintFilterOptionCounts = {
   reviewStatus: Record<SigintCaptureListFilters["reviewStatus"], number>;
@@ -54,6 +80,8 @@ export function deserializeSigintSavedViews(raw: string | null): SigintSavedFilt
       const candidate = item as Partial<SigintSavedFilterView>;
       const filters = candidate.filters as Partial<SigintCaptureListFilters> | undefined;
       if (!candidate.id || typeof candidate.id !== "string" || !candidate.name || typeof candidate.name !== "string" || !filters) return [];
+      if (filters.savedWindow !== undefined && !isSavedCaptureWindow(filters.savedWindow)) return [];
+      if (filters.captureId !== undefined && !validCaptureId(filters.captureId)) return [];
       const reviewStatus = filters.reviewStatus;
       const analysis = filters.analysis;
       if (!(["all", "pending", "kept", "flagged", "discarded"] as unknown[]).includes(reviewStatus)
@@ -69,6 +97,8 @@ export function deserializeSigintSavedViews(raw: string | null): SigintSavedFilt
           hasRawIq: filters.hasRawIq === true,
           q: typeof filters.q === "string" ? filters.q.slice(0, 120) : "",
           limit: typeof filters.limit === "number" && filters.limit >= 1 && filters.limit <= 1_000 ? filters.limit : 200,
+          ...(filters.savedWindow ? { savedWindow: filters.savedWindow } : {}),
+          ...(filters.captureId ? { captureId: filters.captureId } : {}),
         },
       }];
     });
@@ -90,7 +120,7 @@ export const BUILTIN_SIGINT_FILTER_VIEWS: Array<{
 ];
 
 export function hasActiveSigintCaptureFilters(filters: SigintCaptureListFilters): boolean {
-  return filters.reviewStatus !== "all"
+  return !!filters.savedWindow || !!filters.captureId || filters.reviewStatus !== "all"
     || filters.analysis !== "all"
     || filters.hasAudio
     || filters.hasRawIq
@@ -132,6 +162,16 @@ export function applySigintFilterView(
 
 export function buildSigintFilterChips(filters: SigintCaptureListFilters): SigintFilterChip[] {
   const chips: SigintFilterChip[] = [];
+  if (filters.savedWindow) chips.push({
+    id: "savedWindow",
+    label: `Saved: ${formatSigintSavedWindow(filters.savedWindow)}`,
+    clear: (current) => ({ ...current, savedWindow: undefined }),
+  });
+  if (filters.captureId) chips.push({
+    id: "captureId",
+    label: "Linked capture",
+    clear: (current) => ({ ...current, captureId: undefined }),
+  });
   if (filters.q.trim()) {
     chips.push({
       id: "query",
@@ -175,6 +215,9 @@ export function matchesSigintCaptureFilters(
   item: SigintCaptureSummary,
   filters: SigintCaptureListFilters,
 ): boolean {
+  if (filters.captureId && item.id !== filters.captureId) return false;
+  if (filters.savedWindow && (item.savedAtMs === undefined
+    || item.savedAtMs < filters.savedWindow.fromMs || item.savedAtMs >= filters.savedWindow.toMs)) return false;
   if (filters.module !== "all" && item.module !== filters.module) {
     return false;
   }

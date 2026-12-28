@@ -30,6 +30,7 @@ import {
 import { useRadioSession } from "@/components/use-radio-session";
 import { apiFetch } from "@/lib/api-client";
 import { deriveRuntimeSummary, type RuntimeDiagnostics, type RuntimeSummary } from "@/lib/runtime-diagnostics";
+import { ActivitySummaryControl } from "@/components/activity-summary";
 import { LocationModal } from "@/components/location-modal";
 import { SpectrumDock } from "@/components/spectrum-dock";
 import { SettingsModule } from "@/components/settings";
@@ -1630,6 +1631,7 @@ export function Dashboard({
         >
           <RadioIcon name="refresh" />
         </button>
+        <ActivitySummaryControl />
       </header>
 
       <div className="radio-body flex min-h-0 flex-1 overflow-hidden">

@@ -16,6 +16,15 @@ The listening tab keeps two minutes by default. Choose 30 seconds, 1, 2 or 5 min
 
 Replay requires a secure context (localhost, loopback or HTTPS), Web Audio and AudioWorklet. Without these you can still listen live. Where available, Media Source Extensions feed the existing MP3 session into the player incrementally. Browser suspension or a loss of connectivity can interrupt buffering.
 
+### Activity and search
+
+**While you were away** reads saved captures and logged activity. On first use it shows the past 24 hours. **Mark seen** remembers the displayed end time in this browser. The next report starts there, up to 30 days back. Closing the dialog, opening SIGINT and the one-minute refresh while visible do not advance it. The time window includes its start and excludes its end. Capture totals use the archive creation time and count a WAV/IQ pair once; file totals sum known sizes. The UTC chart groups events by start hour, not recordings by save time.
+
+Receiver time is sampled from managed sessions. Only observed intervals, not downtime between observations, contribute. Checkpoints may lag by 30 seconds; prior versions did not record this history. Error counts distinguish session errors, missing devices and lost streams. The existing `scan_runs` table stores these spans and categories, not audio or error text. Only this feature's spans and issues older than 30 days are pruned on daily maintenance.
+
+- `GET /api/activity-summary?since=<Unix milliseconds>` returns the server's time window and counts. Use `savedFrom` and `savedBefore` with `/sigint` to reopen that window, optionally with `reviewStatus=pending`.
+- `GET /api/command-palette?q=<text>&country=<catalog ID>` returns matching station and capture metadata. Local presets remain in the browser. `/sigint?capture=<id>` opens that recording without autoplay. Both API reads use the normal sensitive-request policy and do not enqueue analysis.
+
 ## Start script
 
 The recommended production-style start is:

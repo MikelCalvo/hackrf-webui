@@ -4,6 +4,8 @@ import { listSigintCaptureSummaries } from "@/server/sigint-store";
 import type { SigintAnalysisFilter, SigintCaptureListFilters, SigintReviewStatus } from "@/lib/sigint";
 import { warmAnalysisBackfill } from "@/server/analysis-worker";
 import { authorizeApiRequest } from "@/server/api/auth";
+import { jsonMessage } from "@/server/api/response";
+import { parseSigintScope } from "@/lib/sigint-filters";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,6 +29,8 @@ export async function GET(request: NextRequest): Promise<Response> {
     return authFailure;
   }
 
+  const scope = parseSigintScope(request.nextUrl.searchParams);
+  if (!scope) return jsonMessage("Invalid capture or saved time window.");
   warmAnalysisBackfill();
   const moduleId = request.nextUrl.searchParams.get("module")?.trim() ?? "all";
   const reviewStatus = request.nextUrl.searchParams.get("reviewStatus")?.trim() ?? "all";
@@ -35,6 +39,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const rawOffset = Number(request.nextUrl.searchParams.get("offset") ?? "0");
 
   const filters: SigintCaptureListFilters = {
+    ...scope,
     module: VALID_MODULES.has(moduleId) ? (moduleId as SigintCaptureListFilters["module"]) : "all",
     reviewStatus: VALID_REVIEW_STATUS.has(reviewStatus as SigintReviewStatus)
       ? (reviewStatus as SigintReviewStatus)

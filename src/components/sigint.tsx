@@ -1,7 +1,8 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import type { Layer, LayerGroup, Map as LeafletMap } from "leaflet";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { AuthenticatedCaptureAudio, CaptureFileButton } from "@/components/authenticated-capture-media";
 import { apiFetch } from "@/lib/api-client";
@@ -34,6 +35,8 @@ import {
   BUILTIN_SIGINT_FILTER_VIEWS,
   buildSigintFilterChips,
   emptySigintFilterOptions,
+  formatSigintSavedWindow,
+  parseSigintScope,
   deserializeSigintSavedViews,
   hasActiveSigintCaptureFilters,
   resetSigintCaptureFilters,
@@ -68,6 +71,14 @@ const DEFAULT_CAPTURE_FILTERS: SigintCaptureListFilters = {
   q: "",
   limit: 50,
 };
+function linkedCaptureFilters(search: string): SigintCaptureListFilters | null {
+  const params = new URLSearchParams(search);
+  const scope = parseSigintScope(params);
+  const statuses = params.getAll("reviewStatus");
+  if (!scope || statuses.length > 1 || (statuses.length && statuses[0] !== "pending")) return null;
+  return { ...DEFAULT_CAPTURE_FILTERS, ...scope, reviewStatus: statuses[0] === "pending" ? "pending" : "all" };
+}
+
 const SIGINT_LAYOUT_STORAGE_KEY = "hackrf-webui.sigint-layout.v1";
 const SIGINT_SAVED_VIEWS_STORAGE_KEY = "hackrf-webui.sigint-saved-views.v1";
 const DEFAULT_FILTER_WIDTH = 280;
@@ -751,7 +762,11 @@ function RouteReplayMap({
 
 export function SigintModule({ location }: SigintModuleProps) {
   const [tab, setTab] = useState<SigintCaptureTab>("captures");
-  const [filters, setFilters] = useState<SigintCaptureListFilters>(DEFAULT_CAPTURE_FILTERS);
+  const search = useSearchParams().toString();
+  const linked = useMemo(() => linkedCaptureFilters(search), [search]);
+  const validLink = linked !== null;
+  const [filters, setFilters] = useState(() => linked ?? DEFAULT_CAPTURE_FILTERS);
+  const handledSearch = useRef<string | null>(null);
   const [captureOffset, setCaptureOffset] = useState(0);
   const [capturePage, setCapturePage] = useState(EMPTY_CAPTURE_PAGE);
   const { items: captureItems, counts: captureCounts, pagination, filterOptions: filterOptionCounts } = capturePage;
@@ -773,12 +788,18 @@ export function SigintModule({ location }: SigintModuleProps) {
   const reviewNotes = editableReview?.notes ?? captureDetail?.reviewNotes ?? "";
   const noteSaveState = reviewDraft?.kind === "notes" ? reviewDraft.state : "idle";
   const noteSaveError = reviewDraft?.error;
-  const [layout, setLayout] = useState<SigintLayoutPrefs>({
+  const [layoutPrefs, setLayoutPrefs] = useState<SigintLayoutPrefs>({
     filtersCollapsed: false,
     detailCollapsed: false,
     filterWidth: DEFAULT_FILTER_WIDTH,
     detailWidth: DEFAULT_DETAIL_WIDTH,
   });
+  const [linkedLayout, setLinkedLayout] = useState<Partial<SigintLayoutPrefs> | null>(null);
+  const layout = linkedLayout ? { ...layoutPrefs, ...linkedLayout } : layoutPrefs;
+  const setLayout = (update: (current: SigintLayoutPrefs) => SigintLayoutPrefs) => {
+    if (linkedLayout) setLinkedLayout((current) => update({ ...layoutPrefs, ...current }));
+    else setLayoutPrefs(update);
+  };
   const [layoutReady, setLayoutReady] = useState(false);
   const [narrowLayout, setNarrowLayout] = useState(false);
 
@@ -812,7 +833,7 @@ export function SigintModule({ location }: SigintModuleProps) {
   const replayPoints = useMemo(() => buildReplayPoints(tab, trackHistory), [tab, trackHistory]);
   const activeFilterChips = useMemo(() => buildSigintFilterChips(filters), [filters]);
   useEffect(() => {
-    setLayout(loadSigintLayoutPrefs());
+    setLayoutPrefs(loadSigintLayoutPrefs());
     setSavedFilterViews(deserializeSigintSavedViews(window.localStorage.getItem(SIGINT_SAVED_VIEWS_STORAGE_KEY)));
     setLayoutReady(true);
     return () => resizeCleanupRef.current?.();
@@ -823,9 +844,9 @@ export function SigintModule({ location }: SigintModuleProps) {
     const sync = () => {
       setNarrowLayout(query.matches);
       if (query.matches) {
-        setLayout((current) => ({ ...current, filtersCollapsed: true, detailCollapsed: true }));
+        setLayoutPrefs((current) => ({ ...current, filtersCollapsed: true, detailCollapsed: true }));
       } else {
-        setLayout(loadSigintLayoutPrefs());
+        setLayoutPrefs(loadSigintLayoutPrefs());
       }
     };
     sync();
@@ -835,8 +856,8 @@ export function SigintModule({ location }: SigintModuleProps) {
 
   useEffect(() => {
     if (!layoutReady || narrowLayout) return;
-    window.localStorage.setItem(SIGINT_LAYOUT_STORAGE_KEY, JSON.stringify(layout));
-  }, [layout, layoutReady, narrowLayout]);
+    window.localStorage.setItem(SIGINT_LAYOUT_STORAGE_KEY, JSON.stringify(layoutPrefs));
+  }, [layoutPrefs, layoutReady, narrowLayout]);
 
   function saveCurrentFilterView(): void {
     const name = savedViewName.trim();
@@ -873,7 +894,7 @@ export function SigintModule({ location }: SigintModuleProps) {
   }, []);
 
   const loadCaptures = useCallback(async (mode: "foreground" | "background" | "revalidate") => {
-    if (mode === "background" && capturesRequestRef.current) return;
+    if (!validLink || (mode === "background" && capturesRequestRef.current)) return;
     const foreground = mode === "foreground" || capturesRequestRef.current?.foreground === true;
     capturesRequestRef.current?.controller.abort();
     const controller = new AbortController();
@@ -918,7 +939,7 @@ export function SigintModule({ location }: SigintModuleProps) {
         setCapturesLoading(false);
       }
     }
-  }, [captureOffset, chooseCapture, filters]);
+  }, [captureOffset, chooseCapture, filters, validLink]);
 
   useLayoutEffect(() => {
     const scroll = captureScrollRef.current;
@@ -952,7 +973,7 @@ export function SigintModule({ location }: SigintModuleProps) {
   }, []);
 
   useEffect(() => {
-    if (tab !== "captures") return;
+    if (tab !== "captures" || !validLink) return;
     let initialApplied = false;
     const applyFilters = () => {
       initialApplied = true;
@@ -979,7 +1000,7 @@ export function SigintModule({ location }: SigintModuleProps) {
       capturesRequestRef.current?.controller.abort();
       capturesRequestRef.current = null;
     };
-  }, [loadCaptureDetail, loadCaptures, tab]);
+  }, [validLink, loadCaptureDetail, loadCaptures, tab]);
 
   useEffect(() => {
     if (selectedCaptureId && tab === "captures") void loadCaptureDetail(selectedCaptureId);
@@ -1190,10 +1211,46 @@ export function SigintModule({ location }: SigintModuleProps) {
     };
   }, []);
 
+  const applyLinkedScope = useEffectEvent((value: string) => {
+    const next = linkedCaptureFilters(value);
+    flushDirtyNotes(selectedCaptureRef.current);
+    chooseCapture("");
+    setFilters(next ?? DEFAULT_CAPTURE_FILTERS);
+    setCaptureOffset(0);
+    setCapturesLoading(!!next);
+    setCapturePage(EMPTY_CAPTURE_PAGE);
+    setCapturesError("");
+    setTab("captures");
+    setLinkedLayout(next?.captureId ? { filtersCollapsed: true, detailCollapsed: false } : null);
+  });
+
+  useEffect(() => {
+    if (handledSearch.current === search) return;
+    handledSearch.current = search;
+    applyLinkedScope(search);
+  }, [search]);
+
   function changeFilters(update: (previous: SigintCaptureListFilters) => SigintCaptureListFilters): void {
+    const next = update(filters);
+    if ((!linked || linked.savedWindow || linked.captureId || linked.reviewStatus === "pending")
+      && (!linked || next.savedWindow !== filters.savedWindow || next.captureId !== filters.captureId
+        || next.reviewStatus !== filters.reviewStatus)) {
+      const params = new URLSearchParams(search);
+      for (const key of ["savedFrom", "savedBefore", "capture", "reviewStatus"]) params.delete(key);
+      if (next.savedWindow) {
+        params.set("savedFrom", String(next.savedWindow.fromMs));
+        params.set("savedBefore", String(next.savedWindow.toMs));
+      }
+      if (next.captureId) params.set("capture", next.captureId);
+      if (next.reviewStatus === "pending" && (next.captureId || next.savedWindow)) params.set("reviewStatus", "pending");
+      const updatedSearch = params.toString();
+      handledSearch.current = updatedSearch;
+      window.history.replaceState(null, "", `/sigint${updatedSearch ? `?${updatedSearch}` : ""}`);
+      if (!next.captureId) setLinkedLayout(null);
+    }
     setCapturesLoading(true);
     setCaptureOffset(0);
-    setFilters(update);
+    setFilters(next);
   }
 
   function beginPanelResize(panel: "filters" | "detail", event: ReactMouseEvent<HTMLDivElement>): void {
@@ -1599,6 +1656,14 @@ export function SigintModule({ location }: SigintModuleProps) {
                 ) : null}
               </div>
             </div>
+            {(!linked || filters.savedWindow || filters.captureId) ? (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b border-cyan-300/15 px-3 py-1.5 text-xs text-cyan-100">
+                <span>{!linked ? "Invalid capture or saved time window." : filters.savedWindow
+                  ? `Saved: ${formatSigintSavedWindow(filters.savedWindow)}` : "Linked capture"}</span>
+                <button className="rounded border border-cyan-300/25 px-2 py-1 hover:bg-cyan-300/10" type="button"
+                  onClick={() => changeFilters((current) => resetSigintCaptureFilters(current))}>Clear filters</button>
+              </div>
+            ) : null}
             {capturesError ? <p role="status" className="shrink-0 px-3 py-1 text-xs text-rose-200">{capturesError}</p> : null}
 
             <div ref={captureScrollRef} className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">

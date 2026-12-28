@@ -5,6 +5,8 @@ import type {
   RadioSessionSnapshot,
   UpdateRadioSessionRequest,
 } from "@/lib/radio-session";
+import { hackrfService } from "@/server/hackrf";
+import { trackReceiverActivity } from "@/server/radio/activity-history";
 import { AsyncSerial } from "@/server/async-serial";
 import { AdsbSession } from "@/server/radio/adsb-session";
 import { AisSession } from "@/server/radio/ais-session";
@@ -36,6 +38,47 @@ class RadioSupervisor {
   private readonly scheduler = new RadioScheduler();
 
   private readonly serial = new AsyncSerial();
+
+  private readonly historyObservers = new Map<string, { finish: () => void; failure: (error: string) => void }>();
+
+  private observeReceiver(session: ManagedSession, module: RadioSessionModule): void {
+    let lastError: string | null = null;
+    let seenStream = false;
+    const observe = (snapshot: RadioSessionSnapshot, eventError?: string) => {
+      const stream = "streamId" in snapshot ? hackrfService.peekActiveStream() : null;
+      const stopping = snapshot.state === "stopped" || snapshot.state === "stopping";
+      let active = !stopping && ("streamId" in snapshot
+        ? !!stream && stream.id === snapshot.streamId && stream.phase !== "starting"
+        : snapshot.state === "active");
+      const available = !!stream && stream.id === ("streamId" in snapshot ? snapshot.streamId : null);
+      const error = eventError ?? snapshot.lastError ?? (seenStream && !available && !stopping
+        && snapshot.state !== "starting" && snapshot.state !== "tuning" && !active
+        ? "Receiver stream unavailable" : null);
+      seenStream = available || (seenStream && !stopping);
+      if (error) active = false;
+      lastError = error;
+      trackReceiverActivity((history) => history.observe({ sessionId: session.id, module, active, error }));
+    };
+    const unsubscribe = this.events.subscribe(session.id, (event) => observe(event.snapshot, event.type === "session-error" ? event.message : undefined));
+    // Existing snapshots aren't guaranteed during silence, recovery, or device loss.
+    const timer = setInterval(() => observe(session.getSnapshot()), 1_000);
+    timer.unref();
+    this.historyObservers.set(session.id, {
+      finish: () => {
+        clearInterval(timer);
+        unsubscribe();
+        trackReceiverActivity((history) => history.finish(session.id));
+      },
+      failure: (error) => {
+        if (lastError !== error) trackReceiverActivity((history) => history.observe({ sessionId: session.id, module, active: false, error }));
+      },
+    });
+  }
+
+  private finishReceiverObservation(id: string): void {
+    this.historyObservers.get(id)?.finish();
+    this.historyObservers.delete(id);
+  }
 
   private createdCount = 0;
 
@@ -81,11 +124,14 @@ class RadioSupervisor {
     }
 
     this.sessions.set(session.id, session);
+    this.observeReceiver(session, request.module);
     try {
       await session.start();
       this.createdCount += 1;
       return session.getSnapshot();
     } catch (error) {
+      this.historyObservers.get(session.id)?.failure(error instanceof Error ? error.message : "Receiver start failed");
+      this.finishReceiverObservation(session.id);
       this.sessions.delete(session.id);
       this.scheduler.release(session.id);
       this.store.delete(session.id);
@@ -121,7 +167,12 @@ class RadioSupervisor {
       if (!session) {
         return null;
       }
-      return session.update(patch);
+      try {
+        return await session.update(patch);
+      } catch (error) {
+        this.historyObservers.get(sessionId)?.failure(error instanceof Error ? error.message : "Receiver update failed");
+        throw error;
+      }
     });
   }
 
@@ -145,8 +196,10 @@ class RadioSupervisor {
       this.stoppedCount += 1;
     } catch (error) {
       this.failedStopCount += 1;
+      this.historyObservers.get(sessionId)?.failure(error instanceof Error ? error.message : "Receiver stop failed");
       throw error;
     } finally {
+      this.finishReceiverObservation(sessionId);
       this.scheduler.release(sessionId);
       this.store.delete(sessionId);
     }

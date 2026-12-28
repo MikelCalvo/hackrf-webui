@@ -30,6 +30,8 @@ test.describe("Token-protected release smoke", () => {
 
   test("capture evidence APIs reject anonymous reads and accept the browser token", async ({ request }) => {
     for (const [endpoint, authorizedStatus] of [
+      ["/api/command-palette?q=FM&country=spain", 200],
+      ["/api/activity-summary", 200],
       ["/api/sigint/captures", 200],
       ["/api/sigint/captures/missing-capture", 404],
       ["/api/capture-files/missing-file", 404],

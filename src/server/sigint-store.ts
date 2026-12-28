@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 
 import type {
   SigintAnalysisSummary,
@@ -378,6 +378,7 @@ function buildCaptureSummary(
     demodMode:
       ((options.burst?.demodMode ?? session.demodMode) as SigintCaptureSummary["demodMode"]) ?? null,
     startedAt: new Date(session.startedAtMs).toISOString(),
+    savedAtMs: session.createdAtMs,
     endedAt: toIso(session.endedAtMs),
     durationMs:
       session.endedAtMs !== null
@@ -621,7 +622,13 @@ export function listSigintCaptureSummaries(
       const sessions = appDb
         .select()
         .from(captureSessions)
-        .where(and(moduleFilter, cursor && sql`(${captureSessions.startedAtMs}, ${captureSessions.id}) < (${cursor.startedAtMs}, ${cursor.id})`))
+        .where(and(
+          moduleFilter,
+          filters.captureId ? eq(captureSessions.id, filters.captureId) : undefined,
+          filters.savedWindow ? gte(captureSessions.createdAtMs, filters.savedWindow.fromMs) : undefined,
+          filters.savedWindow ? lt(captureSessions.createdAtMs, filters.savedWindow.toMs) : undefined,
+          cursor && sql`(${captureSessions.startedAtMs}, ${captureSessions.id}) < (${cursor.startedAtMs}, ${cursor.id})`,
+        ))
         .orderBy(desc(captureSessions.startedAtMs), desc(captureSessions.id))
         .limit(CAPTURE_SCAN_BATCH)
         .all();
