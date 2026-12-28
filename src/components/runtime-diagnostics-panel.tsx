@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { CommandPaletteTrigger } from "@/components/command-palette";
+import { UsbDiagnostics } from "@/components/usb-diagnostics";
+import { useUsbStatus } from "@/components/usb-status";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { apiFetch } from "@/lib/api-client";
@@ -109,6 +111,7 @@ function ProbeRow({ name, probe }: { name: string; probe: Probe }) {
 }
 
 export function RuntimeDiagnosticsPanel() {
+  const { refresh: refreshUsb } = useUsbStatus();
   const [state, setState] = useState<LoadState>({ status: "loading", data: null, error: null });
 
   async function loadDiagnostics(signal?: AbortSignal) {
@@ -152,11 +155,13 @@ export function RuntimeDiagnosticsPanel() {
               <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Runtime diagnostics</h1>
               <p className="mt-3 max-w-3xl text-sm leading-6 text-[var(--muted)]">Modes, paths, services and warnings. Secrets and device identifiers stay redacted.</p>
             </div>
-            <button type="button" className={cx(CLS_BTN_GHOST, "min-h-11 self-start lg:self-auto")} onClick={() => void loadDiagnostics()}>
+            <button type="button" className={cx(CLS_BTN_GHOST, "min-h-11 self-start lg:self-auto")} onClick={() => { refreshUsb(); void loadDiagnostics(); }}>
               Refresh diagnostics
             </button>
           </div>
         </header>
+
+        <UsbDiagnostics />
 
         {state.status === "loading" ? (
           <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-8 text-center text-[var(--muted)]">

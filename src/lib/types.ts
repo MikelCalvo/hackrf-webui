@@ -238,7 +238,20 @@ export type HardwareState =
   | "ffmpeg-missing"
   | "error";
 
+export type UsbLinkState = "high-speed" | "degraded" | "disconnected" | "unknown";
+export type ObservedUsbLink = { state: UsbLinkState; speedMbps: number | null; source: "usb" | "simulator" };
+export type UsbTestAvailability = "available" | "busy" | "running" | "unavailable";
+export type UsbLinkStatus = ObservedUsbLink & {
+  sampleRateHz: number | null;
+  nominalBytesPerSecond: number | null;
+  testAvailability: UsbTestAvailability;
+};
+export type UsbThroughputResult =
+  | { source: "simulator"; measurement: null }
+  | { source: "usb"; measurement: { sampleRateHz: number; bytes: number; elapsedMs: number; megabytesPerSecond: number } };
+
 export type HardwareStatus = {
+  usbLink?: UsbLinkStatus;
   state: HardwareState;
   cliAvailable: boolean;
   binaryAvailable: boolean;

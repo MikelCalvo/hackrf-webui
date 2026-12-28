@@ -7,6 +7,7 @@ import {
 } from "react";
 import { CLS_INPUT, cx } from "@/components/module-ui";
 import { useReceiver } from "@/components/receiver";
+import { UsbStatusIndicator } from "@/components/usb-status";
 import { apiFetch } from "@/lib/api-client";
 import {
   buildPaletteTuneRequest, capturePaletteHref, DEFAULT_PALETTE_CONTROLS, FM_PRESETS_STORAGE_KEY,
@@ -54,18 +55,21 @@ export function usePaletteSpectrumOpen(module: string, open: () => void) {
 export function CommandPaletteTrigger() {
   const palette = useContext(PaletteContext);
   return (
-    <button
-      aria-label="Open command palette" aria-haspopup="dialog" aria-expanded={palette?.open ?? false}
-      aria-controls={PALETTE_ID} aria-keyshortcuts="Control+K Meta+K"
-      title="Command palette (Ctrl / ⌘ + K)" type="button" disabled={!palette?.ready}
-      className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 text-xs text-[var(--muted-strong)] transition hover:border-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
-      onClick={palette?.show}
-    >
-      <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
-        <circle cx="10.5" cy="10.5" r="5.75" /><path d="m15 15 4 4" />
-      </svg>
-      <kbd aria-hidden="true" className="hidden font-mono text-[10px] xl:inline">Ctrl / ⌘ K</kbd>
-    </button>
+    <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <UsbStatusIndicator />
+      <button
+        aria-label="Open command palette" aria-haspopup="dialog" aria-expanded={palette?.open ?? false}
+        aria-controls={PALETTE_ID} aria-keyshortcuts="Control+K Meta+K"
+        title="Command palette (Ctrl / ⌘ + K)" type="button" disabled={!palette?.ready}
+        className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-2.5 text-xs text-[var(--muted-strong)] transition hover:border-white/20 hover:text-white focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+        onClick={palette?.show}
+      >
+        <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+          <circle cx="10.5" cy="10.5" r="5.75" /><path d="m15 15 4 4" />
+        </svg>
+        <kbd aria-hidden="true" className="hidden font-mono text-[10px] xl:inline">Ctrl / ⌘ K</kbd>
+      </button>
+    </div>
   );
 }
 

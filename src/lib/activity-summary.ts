@@ -1,3 +1,5 @@
+import type { ObservedUsbLink } from "@/lib/types";
+
 export type SavedCaptureWindow = { fromMs: number; toMs: number };
 
 export const ACTIVITY_HOUR_MS = 60 * 60 * 1_000;
@@ -34,6 +36,7 @@ export type ActivitySummary = {
     disconnections: number;
     streamLosses: number;
     recentIssues: Array<{ module: string; kind: ReceiverIssueKind; atMs: number }>;
+    usbLinkTransitions?: Array<ObservedUsbLink & { atMs: number }>;
   };
 };
 

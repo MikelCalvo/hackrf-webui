@@ -1,5 +1,6 @@
 import { CommandPaletteProvider } from "@/components/command-palette";
 import { ReceiverProvider } from "@/components/receiver";
+import { UsbStatusProvider } from "@/components/usb-status";
 import type { Metadata } from "next";
 import "leaflet/dist/leaflet.css";
 import "./globals.css";
@@ -17,7 +18,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex flex-col">
-        <ReceiverProvider><CommandPaletteProvider>{children}</CommandPaletteProvider></ReceiverProvider>
+        <ReceiverProvider><UsbStatusProvider><CommandPaletteProvider>{children}</CommandPaletteProvider></UsbStatusProvider></ReceiverProvider>
       </body>
     </html>
   );

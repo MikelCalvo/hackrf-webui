@@ -1,8 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { authorizeApiRequest } from "@/server/api/auth";
-import { trackReceiverActivity } from "@/server/radio/activity-history";
-import { hackrfService } from "@/server/hackrf";
+import { radioSupervisor } from "@/server/radio/supervisor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,10 +12,9 @@ export async function GET(request: NextRequest) {
     return authFailure;
   }
 
-  const status = hackrfService.getStatus();
-  // Reuse ordinary probes; never poll hardware just to fill the digest.
-  trackReceiverActivity((history) => history.observeDevice(status.state));
-  return Response.json(status, {
+  const status = radioSupervisor.observeHardware();
+  // Clients need availability, not the configured absolute executable path.
+  return Response.json({ ...status, binaryPath: status.binaryAvailable ? "hackrf_audio_stream" : "" }, {
     headers: {
       "Cache-Control": "no-store",
     },

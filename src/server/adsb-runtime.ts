@@ -425,6 +425,4 @@ declare global {
 export const adsbRuntime =
   global.__hackrfWebUiAdsbRuntime ?? new AdsbRuntimeService();
 
-if (process.env.NODE_ENV !== "production") {
-  global.__hackrfWebUiAdsbRuntime = adsbRuntime;
-}
+global.__hackrfWebUiAdsbRuntime = adsbRuntime;

@@ -180,6 +180,12 @@ function sanitizeHardwareStatus(status: HardwareStatus, cwd: string): RuntimeDia
 
 function buildWarnings(paths: RuntimeDiagnostics["paths"], services: RuntimeDiagnosticsServices): string[] {
   const warnings: string[] = [];
+  const usb = services.hardware.usbLink;
+  if (usb?.state === "degraded") {
+    warnings.push(`${usb.source === "simulator" ? "Simulated USB link" : "USB link"} negotiated below High-Speed.`);
+  } else if (usb?.state === "disconnected") {
+    warnings.push(`${usb.source === "simulator" ? "Simulated HackRF" : "HackRF One"} is disconnected.`);
+  }
   if (!paths.nativeBinary.exists && services.hardware.state !== "connected") {
     warnings.push("Native HackRF audio binary is missing; run npm run build:native.");
   }

@@ -3,13 +3,14 @@ import type Database from "better-sqlite3";
 
 import { ACTIVITY_MAX_WINDOW_MS, type ReceiverIssueKind } from "@/lib/activity-summary";
 import type { RadioSessionModule } from "@/lib/radio-session";
-import type { HardwareStatus } from "@/lib/types";
+import type { HardwareStatus, ObservedUsbLink } from "@/lib/types";
 import { sqliteDb } from "@/server/db/client";
 import { normalizeHackrfRuntimeErrorMessage } from "@/server/hackrf-runtime-errors";
 
 export const RECEIVER_COVERAGE_ID = "receiver-activity-v1:coverage";
 export const RECEIVER_SPAN_MODE = "receiver-activity-v1:observed";
 export const RECEIVER_ISSUE_MODE = "receiver-activity-v1:issue";
+export const RECEIVER_USB_MODE = "receiver-activity-v1:usb-link";
 const CHECKPOINT_MS = 30_000;
 const MAX_SAMPLE_GAP_MS = 3_000;
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1_000;
@@ -36,7 +37,13 @@ export function createReceiverActivityHistory(db: Database.Database, now: () => 
     (id, module, mode, status, started_at_ms, ended_at_ms, created_at_ms, updated_at_ms)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`);
   const update = db.prepare("UPDATE scan_runs SET updated_at_ms = ?, ended_at_ms = ? WHERE id = ?");
-  const prune = db.prepare("DELETE FROM scan_runs WHERE mode IN (?, ?) AND updated_at_ms < ?");
+  const prune = db.prepare("DELETE FROM scan_runs WHERE mode IN (?, ?, ?) AND updated_at_ms < ?");
+  const latestUsb = db.prepare(`SELECT status FROM scan_runs WHERE module = ? AND mode = ?
+    ORDER BY rowid DESC LIMIT 1`);
+  const recordUsb = db.transaction((source: ObservedUsbLink["source"], value: string, at: number) => {
+    const latest = latestUsb.get(source, RECEIVER_USB_MODE) as { status: string } | undefined;
+    if (latest?.status !== value) insert.run(`receiver-usb:${randomUUID()}`, source, RECEIVER_USB_MODE, value, at, at, at, at);
+  }).immediate;
   const sessions = new Map<string, { span: Span | null; error: string | null }>();
   let deviceState: "connected" | "disconnected" | undefined;
   let lastDisconnectAt: number | undefined;
@@ -49,7 +56,7 @@ export function createReceiverActivityHistory(db: Database.Database, now: () => 
       covered = true;
     }
     if (at >= nextPruneAt) {
-      prune.run(RECEIVER_SPAN_MODE, RECEIVER_ISSUE_MODE, at - ACTIVITY_MAX_WINDOW_MS);
+      prune.run(RECEIVER_SPAN_MODE, RECEIVER_ISSUE_MODE, RECEIVER_USB_MODE, at - ACTIVITY_MAX_WINDOW_MS);
       nextPruneAt = at + PRUNE_INTERVAL_MS;
     }
   }
@@ -74,6 +81,13 @@ export function createReceiverActivityHistory(db: Database.Database, now: () => 
   }
 
   return {
+    observeUsbLink({ state, speedMbps, source }: ObservedUsbLink) {
+      // Unknown means there was no reliable observation, not a 0 Mb/s link.
+      if (state === "unknown") return;
+      const at = now();
+      maintain(at);
+      recordUsb(source, `${state}:${speedMbps ?? ""}`, at);
+    },
     observeDevice(state: HardwareStatus["state"]) {
       if ((state !== "connected" && state !== "disconnected") || state === deviceState) return;
       const at = now();

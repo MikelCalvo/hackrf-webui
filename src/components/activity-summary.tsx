@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { CLS_BTN_GHOST, CLS_BTN_PRIMARY } from "@/components/module-ui";
 import { activityCaptureHref, isSavedCaptureWindow, parseActivityTimestamp, type ActivitySummary, type ReceiverIssueKind } from "@/lib/activity-summary";
 import { apiFetch } from "@/lib/api-client";
+import { usbLinkLabel, usbSourceLabel } from "@/lib/usb-link";
 import { APP_MODULES } from "@/lib/modules";
 
 const STORAGE_KEY = "hackrf-webui.activity-seen.v1";
@@ -112,6 +113,16 @@ function ActivityDigest({ summary, onNavigate }: { summary: ActivitySummary; onN
             {receiver.byModule.length > 0 && <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm" aria-label="Uptime by module">
               {receiver.byModule.map(({ module, uptimeMs }) => <li key={module}>{moduleName(module)} · {duration(uptimeMs)}</li>)}
             </ul>}
+            {receiver.usbLinkTransitions?.length ? (
+              <>
+                <h4 className="mt-3 text-sm font-semibold">USB link transitions</h4>
+                <ul className="mt-1 space-y-1 text-xs text-[var(--muted-strong)]" aria-label="USB link transitions">
+                  {receiver.usbLinkTransitions.map((link, index) => <li key={`${link.atMs}-${index}`}>
+                    {utc(link.atMs)} · {usbSourceLabel(link.source)} · {usbLinkLabel(link)}
+                  </li>)}
+                </ul>
+              </>
+            ) : null}
             {receiver.recentIssues.length > 0 && <ul className="mt-2 space-y-1 text-xs text-amber-100" aria-label="Recent receiver issues">
               {receiver.recentIssues.map(({ module, kind, atMs }, index) => <li key={`${module}-${kind}-${atMs}-${index}`}>{utc(atMs)} · {moduleName(module)} · {issueLabels[kind]}</li>)}
             </ul>}

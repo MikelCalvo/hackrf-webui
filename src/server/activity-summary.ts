@@ -6,7 +6,8 @@ import {
   parseActivityTimestamp,
   type ActivitySummary,
 } from "@/lib/activity-summary";
-import { RECEIVER_COVERAGE_ID, RECEIVER_SPAN_MODE, RECEIVER_ISSUE_MODE } from "@/server/radio/activity-history";
+import type { ObservedUsbLink } from "@/lib/types";
+import { RECEIVER_COVERAGE_ID, RECEIVER_SPAN_MODE, RECEIVER_ISSUE_MODE, RECEIVER_USB_MODE } from "@/server/radio/activity-history";
 
 export function readActivitySummary(
   db: Database.Database, since: string | null, nowMs = Date.now(),
@@ -67,6 +68,20 @@ export function readActivitySummary(
       WHERE mode = @mode AND started_at_ms >= @fromMs AND started_at_ms < @toMs
       ORDER BY started_at_ms DESC, id LIMIT 8
     `).all(issueBounds) as ActivitySummary["receiver"]["recentIssues"];
+    const usbRows = db.prepare(`SELECT module AS source, status, started_at_ms AS atMs FROM scan_runs
+      WHERE mode = @mode AND started_at_ms >= @fromMs AND started_at_ms < @toMs
+      ORDER BY started_at_ms DESC, rowid DESC LIMIT 12`).all({ ...bounds, mode: RECEIVER_USB_MODE }) as
+      Array<{ source: string; status: string; atMs: number }>;
+    const usbLinkTransitions = usbRows.flatMap(({ source, status, atMs }): Array<ObservedUsbLink & { atMs: number }> => {
+      if (source !== "usb" && source !== "simulator") return [];
+      switch (status) {
+        case "high-speed:480": return [{ source, atMs, state: "high-speed", speedMbps: 480 }];
+        case "degraded:12": return [{ source, atMs, state: "degraded", speedMbps: 12 }];
+        case "degraded:1.5": return [{ source, atMs, state: "degraded", speedMbps: 1.5 }];
+        case "disconnected:": return [{ source, atMs, state: "disconnected", speedMbps: null }];
+        default: return [];
+      }
+    });
     return {
       window: bounds,
       windowSource: acknowledged === undefined ? "first-run" : acknowledged < lowerBound ? "limited" : "acknowledged",
@@ -75,6 +90,7 @@ export function readActivitySummary(
         sinceMs: coverage ? Math.max(coverage.atMs, lowerBound) : null,
         uptimeMs: byModule.reduce((total, entry) => total + entry.uptimeMs, 0),
         byModule, ...counts, recentIssues,
+        ...(usbLinkTransitions.length > 0 ? { usbLinkTransitions } : {}),
       },
     };
   })();

@@ -1,4 +1,4 @@
-export type HackrfOwnerId = "audio" | "ais" | "adsb";
+export type HackrfOwnerId = "audio" | "ais" | "adsb" | "usb-test";
 
 export type HackrfOwnerState = {
   id: HackrfOwnerId;
@@ -10,7 +10,7 @@ class HackrfDeviceService {
   private owner: HackrfOwnerState | null = null;
 
   claim(id: HackrfOwnerId, label: string): void {
-    if (this.owner && this.owner.id !== id) {
+    if (this.owner && (this.owner.id !== id || id === "usb-test")) {
       throw new Error(`HackRF is already in use by ${this.owner.label}.`);
     }
 
@@ -47,6 +47,5 @@ declare global {
 export const hackrfDeviceService =
   global.__hackrfWebUiDeviceService ?? new HackrfDeviceService();
 
-if (process.env.NODE_ENV !== "production") {
-  global.__hackrfWebUiDeviceService = hackrfDeviceService;
-}
+// App Router may load the consumers and diagnostics through different route bundles.
+global.__hackrfWebUiDeviceService = hackrfDeviceService;

@@ -8,6 +8,7 @@ import type {
   ActivityCaptureRequestMeta,
   AudioDemodMode,
   HardwareStatus,
+  UsbLinkStatus,
   SignalLevelTelemetry,
   SpectrumFeedSnapshot,
   SpectrumFrame,
@@ -22,6 +23,8 @@ import { hackrfProductLabel, parseHackrfInfoOutput } from "@/server/hackrf-info"
 import { terminateChildProcess } from "@/server/process-lifecycle";
 import { aisRuntime } from "@/server/ais-runtime";
 import { projectBinPath } from "@/server/project-paths";
+import { getSimulatedUsbFixture, readUsbLink, type UsbLinkObservation } from "@/server/usb-link";
+import { USB_TEST_SAMPLE_RATE, usbExecutablePath } from "@/server/usb-performance";
 import { parseSpectrumFrameLine } from "@/server/spectrum-telemetry";
 import { capturePrefixForSession } from "@/server/storage";
 import {
@@ -173,80 +176,36 @@ function cachedFfmpegAvailable(): boolean {
   return _ffmpegAvailableCache;
 }
 
-// Cache hackrf_info output — re-probe at most once every 5 s and never
-// while a stream is active (the device is busy and we already know it works).
-const HACKRF_INFO_CACHE_MS = 5000;
-let _hackrfInfoCache: { output: string; error: boolean; at: number } | null = null;
+// A known enumeration binds cached metadata to the device that supplied it.
+// Only idle status or native RX startup may open the device with hackrf_info.
+const HACKRF_INFO_CACHE_MS = 5_000;
+const AUDIO_SAMPLE_RATE_HZ = 2_000_000;
+type HackrfInfo = { info: Record<string, string>; cliAvailable: boolean; at: number; identity: string | null };
+let infoCache: HackrfInfo | null = null;
 
-// Cache the device identity read during stream startup.  The serial number and
-// firmware version never change while the device is connected, so we can reuse
-// the result across stream restarts without re-running hackrf_info.
-let _hackrfIdentityCache: ReturnType<typeof readHackrfIdentity> | null = null;
-
-function invalidateHackrfIdentityCache(): void {
-  _hackrfIdentityCache = null;
+function getHackrfInfo(observation: UsbLinkObservation, allowProbe: boolean): HackrfInfo | null {
+  if (infoCache?.identity !== observation.identity || observation.link.state === "disconnected") infoCache = null;
+  if (observation.identity && (!infoCache || Date.now() - infoCache.at >= HACKRF_INFO_CACHE_MS) && allowProbe) {
+    const result = spawnSync("hackrf_info", [], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 800, killSignal: "SIGKILL", maxBuffer: 32_768,
+    });
+    const parsed = result.status === 0 ? parseHackrfInfoOutput(result.stdout ?? "") : {};
+    const after = readUsbLink();
+    // Never attribute stale firmware to a removed/replaced device.
+    if (after.identity !== observation.identity || after.link.state === "disconnected") return null;
+    infoCache = { info: parsed, cliAvailable: (result.error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT", at: Date.now(), identity: observation.identity };
+  }
+  return infoCache;
 }
 
-function getCachedHackrfInfo(forceRefresh = false): { output: string; error: boolean } {
-  const now = Date.now();
-  if (!forceRefresh && _hackrfInfoCache && now - _hackrfInfoCache.at < HACKRF_INFO_CACHE_MS) {
-    return { output: _hackrfInfoCache.output, error: _hackrfInfoCache.error };
-  }
-  const info = spawnSync("hackrf_info", [], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const result = {
-    output: `${(info.stdout as string) || ""}${(info.stderr as string) || ""}`,
-    error: !!info.error,
-  };
-  _hackrfInfoCache = { ...result, at: now };
-  return result;
-}
-
-function shortenSerial(serial: string): string {
-  const compact = serial.replace(/\s+/g, "").trim();
-  if (compact.length <= 12) {
-    return compact;
-  }
-
-  return `${compact.slice(0, 6)}..${compact.slice(-6)}`;
-}
-
-function readHackrfIdentity(): {
-  label: string | null;
-  serial: string | null;
-  firmware: string | null;
-  hardware: string | null;
-} {
-  const info = spawnSync("hackrf_info", [], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (info.error) {
-    return {
-      label: "HackRF One",
-      serial: null,
-      firmware: null,
-      hardware: null,
-    };
-  }
-
-  const output = `${info.stdout || ""}${info.stderr || ""}`;
-  const parsed = parseHackrfInfoOutput(output);
+function captureDeviceIdentity(observation: UsbLinkObservation, info: HackrfInfo | null) {
+  const serial = info?.info.serial?.replace(/\s+/g, "");
   return {
-    label: hackrfProductLabel(parsed.board),
-    serial: shortenSerial(parsed.serial || "") || null,
-    firmware: parsed.firmware || null,
-    hardware: parsed.hardware || null,
+    label: observation.identity ? "HackRF One" : hackrfProductLabel(info?.info.board),
+    serial: serial ? (serial.length <= 12 ? serial : `${serial.slice(0, 6)}..${serial.slice(-6)}`) : null,
+    firmware: info?.info.firmware ?? null,
+    hardware: info?.info.hardware ?? null,
   };
-}
-
-function cachedHackrfIdentity(): ReturnType<typeof readHackrfIdentity> {
-  if (_hackrfIdentityCache === null) {
-    _hackrfIdentityCache = readHackrfIdentity();
-  }
-  return _hackrfIdentityCache;
 }
 
 function createPendingSegment(descriptor: CaptureDescriptor): PendingActivityCapture {
@@ -410,115 +369,68 @@ class HackRFService {
     this.activeStream.pendingRetuneDescriptor = null;
   }
 
-  getStatus(): HardwareStatus {
+  getStatus(allowIdleProbe = false): HardwareStatus {
     const binaryPath = nativeBinaryPath();
     const activeStream = this.activeSnapshot();
-    if (isHackrfSimulatorEnabled()) {
-      return createSimulatedHardwareStatus(binaryPath, activeStream);
+    const owner = hackrfDeviceService.getOwner()?.id;
+    const simulator = isHackrfSimulatorEnabled();
+    const aisStatus = simulator ? null : aisRuntime.getStatus();
+    const adsbStatus = simulator ? null : adsbRuntime.getStatus();
+    const aisActive = owner === "ais" || aisStatus?.state === "running" || aisStatus?.state === "starting";
+    const adsbActive = owner === "adsb" || adsbStatus?.state === "running" || adsbStatus?.state === "starting";
+    const busy = !!(owner || activeStream || aisActive || adsbActive);
+    const fixture = simulator ? getSimulatedUsbFixture() : undefined;
+    const usb = !simulator || fixture ? readUsbLink(fixture) : { link: { state: "unknown" as const, speedMbps: null }, identity: null };
+    const sampleRateHz = simulator || usb.link.state === "disconnected" ? null
+      : owner === "usb-test" ? USB_TEST_SAMPLE_RATE
+        : activeStream ? AUDIO_SAMPLE_RATE_HZ : aisActive ? aisStatus?.sampleRate ?? null : adsbActive ? adsbStatus?.sampleRate ?? null : null;
+    const canTest = (simulator && !fixture)
+      || Boolean(usb.identity && usb.link.speedMbps !== null && (simulator || usbExecutablePath("hackrf_transfer")));
+    const usbLink: UsbLinkStatus = {
+      ...usb.link,
+      source: simulator ? "simulator" : "usb",
+      sampleRateHz,
+      nominalBytesPerSecond: sampleRateHz === null ? null : sampleRateHz * 2,
+      testAvailability: owner === "usb-test" ? "running" : busy ? "busy"
+        : canTest ? "available" : "unavailable",
+    };
+    if (simulator) {
+      const status = createSimulatedHardwareStatus(binaryPath, activeStream);
+      return { ...status, usbLink, ...(usb.link.state === "disconnected" ? { state: "disconnected", message: "Simulated USB device disconnected." } : {}) };
     }
 
     const binaryAvailable = cachedBinaryAvailable();
     const ffmpegAvailable = cachedFfmpegAvailable();
-    const aisStatus = aisRuntime.getStatus();
-    const aisActive = aisStatus.state === "running" || aisStatus.state === "starting";
-    const adsbStatus = adsbRuntime.getStatus();
-    const adsbActive = adsbStatus.state === "running" || adsbStatus.state === "starting";
-
-    // Skip hackrf_info entirely when a stream is active — the device is in use
-    // and we already know it is connected.  Use a cache otherwise to avoid
-    // blocking the event loop with a synchronous process spawn on every poll.
-    const skipProbe = !!this.activeStream;
-    const info = skipProbe
-      ? { output: _hackrfInfoCache?.output ?? "", error: false }
-      : getCachedHackrfInfo();
-
+    const info = getHackrfInfo(usb, allowIdleProbe && !busy);
+    const cliAvailable = info?.cliAvailable ?? Boolean(usbExecutablePath("hackrf_info"));
+    const parsed = info?.info;
+    let state: HardwareStatus["state"];
+    let message: string;
     if (!binaryAvailable) {
-      return {
-        state: "binary-missing",
-        cliAvailable: !info.error,
-        binaryAvailable,
-        ffmpegAvailable,
-        binaryPath,
-        product: "HackRF One",
-        firmware: "",
-        hardware: "",
-        serial: "",
-        message: "The native binary is missing. Run npm run build:native.",
-        activeStream,
-      };
+      state = "binary-missing";
+      message = "The native binary is missing. Run npm run build:native.";
+    } else if (!ffmpegAvailable) {
+      state = "ffmpeg-missing";
+      message = "ffmpeg is not available on this system.";
+    } else if (usb.link.state === "disconnected") {
+      state = "disconnected";
+      message = "HackRF not found. Connect the device over USB and try again.";
+    } else if (!cliAvailable) {
+      state = "cli-missing";
+      message = "hackrf_info or the HackRF runtime is missing.";
+    } else if (usb.identity || activeStream || aisActive || adsbActive || parsed?.board) {
+      state = "connected";
+      message = owner === "usb-test" ? "HackRF reserved for a USB throughput test."
+        : activeStream ? "HackRF is receiving."
+          : aisActive ? "HackRF dedicated to the live AIS decoder."
+            : adsbActive ? "HackRF dedicated to the live ADS-B decoder." : "HackRF detected. USB status is not a reception test.";
+    } else {
+      state = "error";
+      message = "HackRF connection could not be verified.";
     }
-
-    if (!ffmpegAvailable) {
-      return {
-        state: "ffmpeg-missing",
-        cliAvailable: !info.error,
-        binaryAvailable,
-        ffmpegAvailable,
-        binaryPath,
-        product: "HackRF One",
-        firmware: "",
-        hardware: "",
-        serial: "",
-        message: "ffmpeg is not available on this system.",
-        activeStream,
-      };
-    }
-
-    if (info.error) {
-      return {
-        state: "cli-missing",
-        cliAvailable: false,
-        binaryAvailable,
-        ffmpegAvailable,
-        binaryPath,
-        product: "HackRF One",
-        firmware: "",
-        hardware: "",
-        serial: "",
-        message: "hackrf_info or the HackRF runtime is missing.",
-        activeStream,
-      };
-    }
-
-    const output = info.output;
-    if (!skipProbe && output.includes("No HackRF boards found.")) {
-      invalidateHackrfIdentityCache();
-      return {
-        state: "disconnected",
-        cliAvailable: true,
-        binaryAvailable,
-        ffmpegAvailable,
-        binaryPath,
-        product: "HackRF One",
-        firmware: "",
-        hardware: "",
-        serial: "",
-        message: "HackRF not found. Connect the device over USB and try again.",
-        activeStream,
-      };
-    }
-
-    const parsed = parseHackrfInfoOutput(output);
-    const serial = shortenSerial(parsed.serial || "");
-
     return {
-      state: "connected",
-      cliAvailable: true,
-      binaryAvailable,
-      ffmpegAvailable,
-      binaryPath,
-      product: hackrfProductLabel(parsed.board),
-      firmware: parsed.firmware || "",
-      hardware: parsed.hardware || "",
-      serial,
-      message: activeStream
-        ? `HackRF ready with an active stream on ${activeStream.label}.`
-        : aisActive
-          ? "HackRF dedicated to the live AIS decoder."
-          : adsbActive
-            ? "HackRF dedicated to the live ADS-B decoder."
-          : "HackRF ready to tune.",
-      activeStream,
+      state, message, cliAvailable, binaryAvailable, ffmpegAvailable, binaryPath, activeStream, usbLink,
+      product: hackrfProductLabel(parsed?.board), firmware: parsed?.firmware ?? "", hardware: parsed?.hardware ?? "", serial: parsed?.serial ? "[redacted]" : "",
     };
   }
 
@@ -638,6 +550,7 @@ class HackRFService {
     mode: AudioDemodMode,
     signal: AbortSignal,
   ): Promise<ReadableStream<Uint8Array>> {
+    if (hackrfDeviceService.getOwner()?.id === "usb-test") throw new Error("A USB throughput test is using the HackRF.");
     await aisRuntime.stop();
     await adsbRuntime.stop();
 
@@ -657,9 +570,11 @@ class HackRFService {
       throw new Error("ffmpeg is not available on this system.");
     }
     hackrfDeviceService.claim("audio", request.label);
+    const observation = readUsbLink();
+    const identity = captureDeviceIdentity(observation, getHackrfInfo(observation, true));
 
     const sessionId = `stream-${Date.now()}`;
-    const captureContext = this.buildCaptureContext(sessionId, request, mode);
+    const captureContext = this.buildCaptureContext(sessionId, request, mode, identity);
     const morsePcmDir = request.onMorsePcm ? mkdtempSync(path.join(os.tmpdir(), "hackrf-morse-")) : null;
     const morsePcmPath = morsePcmDir ? path.join(morsePcmDir, "demod.pcm") : null;
     const session: StreamSessionSnapshot = {
@@ -685,6 +600,8 @@ class HackRFService {
         String(request.freqHz),
         "-m",
         mode,
+        "-r",
+        String(AUDIO_SAMPLE_RATE_HZ),
         "-a",
         audioRateForMode(mode),
         "-l",
@@ -785,15 +702,6 @@ class HackRFService {
       if (activeStream.morsePcmDir) rmSync(activeStream.morsePcmDir, { recursive: true, force: true });
       this.activeStream = null;
       hackrfDeviceService.release("audio");
-      invalidateHackrfIdentityCache();
-      // Mark the hackrf_info cache as stale so it re-probes on the next poll
-      // cycle (after the 5 s TTL).  We deliberately do NOT null it out here
-      // because that would trigger an immediate spawnSync on the very next
-      // hardware poll, blocking the event loop while the USB device recovers
-      // from the just-ended stream.
-      if (_hackrfInfoCache) {
-        _hackrfInfoCache.at = 0;
-      }
     };
 
     const requestStop = () => {
@@ -977,7 +885,7 @@ class HackRFService {
     return {
       frame: null,
       message: "Start an FM, PMR, AIRBAND, MARITIME, or AIS stream to populate the live spectrum dock.",
-      owner: owner?.id ?? null,
+      owner: owner?.id === "usb-test" ? null : owner?.id ?? null,
       state: "idle",
       stream: null,
     };
@@ -987,12 +895,12 @@ class HackRFService {
     sessionId: string,
     request: StreamRequest,
     mode: AudioDemodMode,
+    device: StreamCaptureContext["device"],
   ): StreamCaptureContext | null {
     if (!request.activityCapture) {
       return null;
     }
 
-    const device = cachedHackrfIdentity();
 
     return {
       capturePrefix: capturePrefixForSession(request.activityCapture.module, sessionId),
@@ -1341,10 +1249,6 @@ class HackRFService {
         this.flushPendingCapture(sessionId);
         this.activeStream = null;
         hackrfDeviceService.release("audio");
-        invalidateHackrfIdentityCache();
-        if (_hackrfInfoCache) {
-          _hackrfInfoCache.at = 0;
-        }
       }
     });
   }
@@ -1361,6 +1265,4 @@ declare global {
 export const hackrfService =
   global.__hackrfWebUiService ?? new HackRFService();
 
-if (process.env.NODE_ENV !== "production") {
-  global.__hackrfWebUiService = hackrfService;
-}
+global.__hackrfWebUiService = hackrfService;

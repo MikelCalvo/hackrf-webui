@@ -4,7 +4,6 @@ import { adsbService } from "@/server/adsb";
 import { aisService } from "@/server/ais";
 import { authorizeApiRequest } from "@/server/api/auth";
 import { jsonNoStore } from "@/server/api/response";
-import { hackrfService } from "@/server/hackrf";
 import { radioSupervisor } from "@/server/radio/supervisor";
 import { buildRuntimeDiagnostics } from "@/server/runtime-diagnostics";
 
@@ -19,7 +18,7 @@ export async function GET(request: NextRequest): Promise<Response> {
 
   return jsonNoStore(buildRuntimeDiagnostics({
     services: {
-      hardware: hackrfService.getStatus(),
+      hardware: radioSupervisor.observeHardware(),
       aisRuntime: aisService.getStatus(),
       adsbRuntime: adsbService.getStatus(),
       supervisor: radioSupervisor.getDebugSnapshot(),

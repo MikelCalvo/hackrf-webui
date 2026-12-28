@@ -5,7 +5,12 @@ import type {
   RadioSessionSnapshot,
   UpdateRadioSessionRequest,
 } from "@/lib/radio-session";
+import type { HardwareStatus, UsbThroughputResult } from "@/lib/types";
 import { hackrfService } from "@/server/hackrf";
+import { hackrfDeviceService } from "@/server/hackrf-device";
+import { isHackrfSimulatorEnabled } from "@/server/hackrf-simulator";
+import { measureUsbThroughput, usbExecutablePath, UsbTestError } from "@/server/usb-performance";
+import { getSimulatedUsbFixture, readUsbLink } from "@/server/usb-link";
 import { trackReceiverActivity } from "@/server/radio/activity-history";
 import { AsyncSerial } from "@/server/async-serial";
 import { AdsbSession } from "@/server/radio/adsb-session";
@@ -88,6 +93,58 @@ class RadioSupervisor {
 
   private failedStopCount = 0;
 
+  private usbTest: { id: string; abort: AbortController } | null = null;
+
+  observeHardware(): HardwareStatus {
+    const busy = this.sessions.size > 0 || this.store.list().length > 0;
+    const status = hackrfService.getStatus(!busy);
+    if (status.usbLink && busy && status.usbLink.testAvailability === "available") {
+      status.usbLink.testAvailability = "busy";
+    }
+    trackReceiverActivity((history) => {
+      history.observeDevice(status.state);
+      if (status.usbLink) history.observeUsbLink(status.usbLink);
+    });
+    return status;
+  }
+
+  async runUsbTest(id: string, signal: AbortSignal): Promise<UsbThroughputResult> {
+    // Reserve alongside session creation/teardown, but don't queue session
+    // starts behind a running measurement: they must be rejected, not delayed.
+    const run = await this.serial.run(async () => {
+      if (signal.aborted) throw new UsbTestError("cancelled");
+      if (this.sessions.size || this.store.list().length || hackrfDeviceService.getOwner()) throw new UsbTestError("busy");
+      const simulator = isHackrfSimulatorEnabled();
+      const fixture = simulator ? getSimulatedUsbFixture() : undefined;
+      const before = !simulator || fixture ? readUsbLink(fixture) : null;
+      const binary = simulator ? null : usbExecutablePath("hackrf_transfer");
+      if ((before && (!before.identity || before.link.speedMbps === null)) || (!simulator && !binary)) {
+        throw new UsbTestError("unavailable");
+      }
+      const abort = new AbortController();
+      hackrfDeviceService.claim("usb-test", "a USB throughput test");
+      this.usbTest = { id, abort };
+      const result = measureUsbThroughput(binary, simulator, AbortSignal.any([signal, abort.signal])).then((measurement) => {
+        if (before) {
+          const after = readUsbLink(fixture);
+          if (before.identity !== after.identity || before.link.speedMbps !== after.link.speedMbps) throw new UsbTestError("failed");
+        }
+        return measurement;
+      }).finally(() => {
+        this.usbTest = null;
+        hackrfDeviceService.release("usb-test");
+      });
+      return { result };
+    });
+    return run.result;
+  }
+
+  cancelUsbTest(id: string): boolean {
+    if (!this.usbTest || this.usbTest.id !== id) return false;
+    this.usbTest.abort.abort();
+    return true;
+  }
+
   createSession(request: CreateRadioSessionRequest, expectedId?: string): Promise<RadioSessionSnapshot> {
     return this.serial.run(() => {
       // Check inside the same queue as teardown: a stale dialog must never stop a new owner.
@@ -96,6 +153,9 @@ class RadioSupervisor {
         ? (current?.id ?? "idle") !== expectedId
         : current && current.module !== request.module) {
         throw new ReceiverConflict("Receiver changed. Check the active session and try again.");
+      }
+      if (hackrfDeviceService.getOwner()?.id === "usb-test") {
+        throw new ReceiverConflict("A USB throughput test is using the HackRF. Wait for it to finish or cancel it in Runtime diagnostics.");
       }
       return this.createSessionInternal(request);
     });
@@ -256,4 +316,8 @@ class RadioSupervisor {
   }
 }
 
-export const radioSupervisor = new RadioSupervisor();
+declare global {
+  var __hackrfWebUiRadioSupervisor: RadioSupervisor | undefined;
+}
+
+export const radioSupervisor = globalThis.__hackrfWebUiRadioSupervisor ??= new RadioSupervisor();

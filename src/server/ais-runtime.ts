@@ -553,6 +553,4 @@ declare global {
 export const aisRuntime =
   global.__hackrfWebUiAisRuntime ?? new AisRuntimeService();
 
-if (process.env.NODE_ENV !== "production") {
-  global.__hackrfWebUiAisRuntime = aisRuntime;
-}
+global.__hackrfWebUiAisRuntime = aisRuntime;
