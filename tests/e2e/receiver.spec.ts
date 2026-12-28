@@ -105,8 +105,15 @@ test("FM explorer uses the live session, persists partial history and resumes au
   await page.goto("/fm");
   const dial = page.getByLabel("Dial frequency in MHz");
   await expect(dial).toHaveValue("88.00");
-  await dial.fill("99.9");
-  await expect(dial).toHaveValue("99.9");
+  // An off-grid dial target near a fixed simulator signal must not be a catalog entry.
+  const history = async () => (await request.get("/api/fm/history?site=city%3Aes-bilbao")).json();
+  const known = new Set((await history()).stations.map((s: { freqHz: number }) => s.freqHz));
+  let hz = 99_900_001;
+  while (known.has(hz)) hz++;
+  expect(hz).toBeLessThan(99_910_000);
+  const target = String(hz / 1e6);
+  await dial.fill(target);
+  await expect(dial).toHaveValue(target);
   await page.getByRole("button", { name: "Tune dial" }).click();
   const bar = page.getByRole("region", { name: "Active receiver" });
   const audio = () => bar.locator("audio").evaluate((el: HTMLAudioElement) => el.currentTime);
@@ -114,8 +121,10 @@ test("FM explorer uses the live session, persists partial history and resumes au
   const current = async () => (await (await request.get(endpoint)).json()).sessions[0];
   const original = await current();
   expect(original.site?.key).toBe("city:es-bilbao");
-  const history = async () => (await request.get("/api/fm/history?site=city%3Aes-bilbao")).json();
-  await expect.poll(async () => (await history()).stations.some((s: {freqHz: number}) => s.freqHz === 99900000)).toBe(true);
+  await expect.poll(async () => (await history()).stations.some((s: {freqHz: number}) => s.freqHz === hz)).toBe(true);
+  expect(original.activeStation.id).toBe(`dial:${hz}`);
+  await expect(page.getByText("manual", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("region", { name: "Reception history" })).toContainText("Best est. SNR", { timeout: 9500 });
   await page.getByRole("button", { name: "FM band explorer" }).click();
   const panel = page.getByRole("dialog", { name: "FM band explorer" });
   await panel.getByRole("button", { name: "Start FM survey" }).click();

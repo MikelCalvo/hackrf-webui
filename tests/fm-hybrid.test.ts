@@ -43,6 +43,17 @@ test("uses exact site and Hz without replacing catalog or custom names with PS",
   assert.equal(row(neighbor.id).reception, null);
 });
 
+test("a transient dial selection keeps its own name and links local evidence even outside the catalog filter", async () => {
+  const hybrid = await api();
+  const transient = station("dial:88000000", "FM 88.00", "manual");
+  assert.equal(typeof hybrid.fmDetailRow, "function");
+  const row = hybrid.fmDetailRow(transient, site, scope, [record]);
+  assert.equal(row.origin, "manual");
+  assert.equal(row.reception, record);
+  assert.equal(row.station, transient);
+  assert.equal(hybrid.fmDetailRow(station("elsewhere", "Other", "foreign"), site, scope, [record]).reception, null);
+});
+
 test("map areas show local reception and do not let an unrelated catalog city hide a discovery", async () => {
   const { buildFmHybridRows, filterFmHybridRows } = await api();
   const grid = { key: "grid:43.32,-3.01", label: "Area 43.32,-3.01" };
