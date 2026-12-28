@@ -15,6 +15,7 @@ import {
   type PaletteAction, type PaletteEntry, type PaletteSearchResponse, type SpectrumModule,
 } from "@/lib/command-palette";
 import { readStoredAppLocation, resolveAppLocation } from "@/lib/location";
+import { CHANNEL_PRESETS, savedPresetToChannel, type SavedChannelPreset } from "@/lib/narrowband";
 import type { AudioControls } from "@/lib/radio";
 import type { FmStation, ResolvedAppLocation } from "@/lib/types";
 
@@ -68,7 +69,7 @@ export function CommandPaletteTrigger() {
   );
 }
 
-function readPresets(): PaletteEntry[] {
+function readFmPresets(): PaletteEntry[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(FM_PRESETS_STORAGE_KEY) ?? "[]");
     if (!Array.isArray(saved)) return [];
@@ -80,6 +81,25 @@ function readPresets(): PaletteEntry[] {
   } catch {
     return [];
   }
+}
+
+function readChannelPresets(module: keyof typeof CHANNEL_PRESETS): PaletteEntry[] {
+  const { key, min, max } = CHANNEL_PRESETS[module];
+  let saved: unknown;
+  try { saved = JSON.parse(localStorage.getItem(key) ?? "[]"); }
+  catch { return []; }
+  if (!Array.isArray(saved)) return [];
+  return (saved as SavedChannelPreset[]).flatMap((preset, index): PaletteEntry[] => {
+    if (!preset || typeof preset.id !== "string" || !preset.id.trim() || typeof preset.label !== "string"
+      || !preset.label.trim() || !Number.isFinite(preset.freqMhz) || preset.freqMhz < min || preset.freqMhz > max
+      || (preset.notes !== undefined && typeof preset.notes !== "string")) return [];
+    const channel = savedPresetToChannel(preset, index);
+    return [{
+      id: `preset:${module}:${channel.id}`, label: channel.label, freqMhz: channel.freqMhz,
+      detail: `${channel.freqMhz} MHz · ${module.toUpperCase()} preset`, keywords: channel.notes,
+      action: { kind: "channel", module, channel },
+    }];
+  });
 }
 
 function remoteEntries(payload: PaletteSearchResponse): PaletteEntry[] {
@@ -129,7 +149,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     focusBefore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const stored = readStoredAppLocation();
     setCountry(scopeRef.current?.country ?? stored?.catalogScope.countryId ?? "");
-    setPresets(readPresets());
+    setPresets([...readFmPresets(), ...readChannelPresets("airband"), ...readChannelPresets("maritime")]);
     setQuery("");
     setRemote(null);
     setSelection(null);

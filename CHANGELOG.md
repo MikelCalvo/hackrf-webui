@@ -7,7 +7,7 @@ All notable changes to `hackrf-webui` are tracked here.
 ## 1.3.0 - 2026-12-28
 
 - FM listeners can pause, rewind and return to live without stopping reception. Choose 30 seconds to 5 minutes of in-memory audio and download a selected range as a WAV. Replay requires AudioWorklet on localhost or HTTPS. Improved live MP3 startup and simulator playback.
-- Open the command palette with Ctrl+K, ⌘K or the search button. Find stations, FM presets, channels, recordings or actions across modules. Searching does not tune the radio. Receiver handovers still require confirmation.
+- Open the command palette with Ctrl+K, ⌘K or the search button. Find stations, saved FM, Airband and Maritime presets, channels, recordings or actions across modules. Searching does not tune the radio. Receiver handovers still require confirmation.
 - **While you were away** shows new and pending captures, storage, hourly activity, observed receiver time and issues. Open the corresponding selection in SIGINT or mark the report seen on this browser. Receiver history starts with this version; no database migration is needed.
 - Added protected read APIs for [activity and search](docs/runtime.md#activity-and-search) and links to individual captures and time windows.
 

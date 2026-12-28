@@ -2,6 +2,18 @@ import type { RadioChannel } from "@/lib/radio";
 import type { NarrowbandSessionMode, RadioSessionChannel } from "@/lib/radio-session";
 import { appendApiToken } from "@/lib/api-client";
 
+export const CHANNEL_PRESETS = {
+  airband: { key: "hackrf-webui.airband-presets.v1", min: 118, max: 137 },
+  maritime: { key: "hackrf-webui.maritime-presets.v1", min: 156, max: 162.55 },
+} as const;
+
+export type SavedChannelPreset = Pick<RadioChannel, "id" | "freqMhz" | "label" | "notes"> & { createdAt: string };
+
+export function savedPresetToChannel(preset: SavedChannelPreset, index: number): RadioChannel {
+  const { id, label, freqMhz, notes } = preset;
+  return { id, bandId: "saved", number: index + 1, freqMhz, label, notes, removable: true };
+}
+
 export type NarrowbandUiScannerState = "idle" | "scanning" | "locked";
 
 export function deriveNarrowbandScannerState(

@@ -38,6 +38,9 @@ import type {
 } from "@/lib/radio-session";
 import { radioSessionChannelDeckSignature } from "@/lib/radio-session";
 import {
+  CHANNEL_PRESETS,
+  savedPresetToChannel,
+  type SavedChannelPreset,
   deriveNarrowbandScannerState,
   toRadioSessionChannels,
   uniqueChannelsByFrequency,
@@ -54,10 +57,8 @@ import {
 } from "@/lib/signal-activity";
 import { buildChannelSpectrumRange } from "@/lib/spectrum";
 
-const MARITIME_STORAGE_KEY = "hackrf-webui.maritime-presets.v1";
+const { key: MARITIME_STORAGE_KEY, min: MARITIME_MIN_MHZ, max: MARITIME_MAX_MHZ } = CHANNEL_PRESETS.maritime;
 const MARITIME_CONFIG_KEY = "hackrf-webui.maritime-config.v1";
-const MARITIME_MIN_MHZ = 156.0;
-const MARITIME_MAX_MHZ = 162.55;
 const CONTACT_REFRESH_MS = 10_000;
 type ScanMode = NarrowbandScanMode;
 type AllScanScope = "smart" | "full";
@@ -73,14 +74,6 @@ type PersistedConfig = {
   dwellTime: number;
   holdTime: number;
   freeScan: boolean;
-};
-
-type SavedMaritimePreset = {
-  id: string;
-  freqMhz: number;
-  label: string;
-  notes?: string;
-  createdAt: string;
 };
 
 type SavedScanLocation = {
@@ -140,18 +133,6 @@ function inMaritimeRange(freqMhz: number): boolean {
 function normalizeMaritimeFrequency(freqMhz: number): number {
   const clamped = Math.max(MARITIME_MIN_MHZ, Math.min(MARITIME_MAX_MHZ, freqMhz));
   return Number(clamped.toFixed(5));
-}
-
-function savedPresetToChannel(preset: SavedMaritimePreset, index: number): MaritimeChannel {
-  return {
-    id: preset.id,
-    bandId: "saved",
-    number: index + 1,
-    freqMhz: preset.freqMhz,
-    label: preset.label,
-    notes: preset.notes,
-    removable: true,
-  };
 }
 
 function createManualChannel(
@@ -301,8 +282,8 @@ export function MaritimeModule({
   const lastSessionIdRef = useRef<string | null>(null);
   const previousDeck = useRef<string | null>(null);
 
-  const [savedPresets, setSavedPresets] = useState<SavedMaritimePreset[]>(
-    () => loadJson<SavedMaritimePreset[]>(MARITIME_STORAGE_KEY, []),
+  const [savedPresets, setSavedPresets] = useState<SavedChannelPreset[]>(
+    () => loadJson<SavedChannelPreset[]>(MARITIME_STORAGE_KEY, []),
   );
   const [config, setConfig] = useState<PersistedConfig>(
     () => loadConfig(),
@@ -661,7 +642,7 @@ export function MaritimeModule({
       return;
     }
 
-    const nextPreset: SavedMaritimePreset = {
+    const nextPreset: SavedChannelPreset = {
       id: `maritime-${Date.now()}`,
       freqMhz: normalizeMaritimeFrequency(parsedFreq),
       label: config.manualLabel.trim() || `MARINE ${formatMaritimeFrequency(parsedFreq)}`,
@@ -757,7 +738,7 @@ export function MaritimeModule({
       return;
     }
 
-    const nextPreset: SavedMaritimePreset = {
+    const nextPreset: SavedChannelPreset = {
       id: `maritime-${Date.now()}`,
       freqMhz: selectedChannel.freqMhz,
       label: selectedChannel.label,

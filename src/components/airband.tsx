@@ -37,6 +37,9 @@ import type {
 } from "@/lib/radio-session";
 import { radioSessionChannelDeckSignature } from "@/lib/radio-session";
 import {
+  CHANNEL_PRESETS,
+  savedPresetToChannel,
+  type SavedChannelPreset,
   deriveNarrowbandScannerState,
   toRadioSessionChannels,
   uniqueChannelsByFrequency,
@@ -53,10 +56,8 @@ import {
 } from "@/lib/signal-activity";
 import { buildChannelSpectrumRange } from "@/lib/spectrum";
 
-const AIRBAND_STORAGE_KEY = "hackrf-webui.airband-presets.v1";
+const { key: AIRBAND_STORAGE_KEY, min: AIRBAND_MIN_MHZ, max: AIRBAND_MAX_MHZ } = CHANNEL_PRESETS.airband;
 const AIRBAND_CONFIG_KEY = "hackrf-webui.airband-config.v1";
-const AIRBAND_MIN_MHZ = 118.0;
-const AIRBAND_MAX_MHZ = 137.0;
 const AIRBAND_SWEEP_MAX_MHZ = 136.975;
 const AIRBAND_SWEEP_STEP_MHZ = 0.025;
 const CONTACT_REFRESH_MS = 10_000;
@@ -72,14 +73,6 @@ type PersistedConfig = {
   dwellTime: number;
   holdTime: number;
   freeScan: boolean;
-};
-
-type SavedAirbandPreset = {
-  id: string;
-  freqMhz: number;
-  label: string;
-  notes?: string;
-  createdAt: string;
 };
 
 const DEFAULT_CONFIG: PersistedConfig = {
@@ -130,18 +123,6 @@ function inAirbandRange(freqMhz: number): boolean {
 function normalizeAirbandFrequency(freqMhz: number): number {
   const clamped = Math.max(AIRBAND_MIN_MHZ, Math.min(AIRBAND_MAX_MHZ, freqMhz));
   return Number(clamped.toFixed(5));
-}
-
-function savedPresetToChannel(preset: SavedAirbandPreset, index: number): AirbandChannel {
-  return {
-    id: preset.id,
-    bandId: "saved",
-    number: index + 1,
-    freqMhz: preset.freqMhz,
-    label: preset.label,
-    notes: preset.notes,
-    removable: true,
-  };
 }
 
 function createManualChannel(
@@ -265,8 +246,8 @@ export function AirbandModule({
   const lastSessionIdRef = useRef<string | null>(null);
   const previousDeck = useRef<string | null>(null);
 
-  const [savedPresets, setSavedPresets] = useState<SavedAirbandPreset[]>(
-    () => loadJson<SavedAirbandPreset[]>(AIRBAND_STORAGE_KEY, []),
+  const [savedPresets, setSavedPresets] = useState<SavedChannelPreset[]>(
+    () => loadJson<SavedChannelPreset[]>(AIRBAND_STORAGE_KEY, []),
   );
   const [config, setConfig] = useState<PersistedConfig>(
     () => loadConfig(),
@@ -554,7 +535,7 @@ export function AirbandModule({
       return;
     }
 
-    const nextPreset: SavedAirbandPreset = {
+    const nextPreset: SavedChannelPreset = {
       id: `airband-${Date.now()}`,
       freqMhz: normalizeAirbandFrequency(parsedFreq),
       label: config.manualLabel.trim() || `AIRBAND ${formatAirbandFrequency(parsedFreq)}`,
@@ -650,7 +631,7 @@ export function AirbandModule({
       return;
     }
 
-    const nextPreset: SavedAirbandPreset = {
+    const nextPreset: SavedChannelPreset = {
       id: `airband-${Date.now()}`,
       freqMhz: selectedChannel.freqMhz,
       label: selectedChannel.label,

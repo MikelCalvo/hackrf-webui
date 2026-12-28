@@ -183,6 +183,50 @@ test("channel selection tunes by ID and guards replacement within the same modul
   await expect(page.getByRole("region", { name: "Active receiver" })).toContainText("446.01875 MHz");
 });
 
+for (const [module, label, frequency] of [
+  ["airband", "Quartz tower", "123.425"], ["maritime", "Quartz harbour", "157.325"],
+] as const) {
+  test(`palette finds and tunes the ${module} preset saved in the channel editor`, async ({ page, request }) => {
+    await page.goto(`/${module}`);
+    await page.getByLabel(`${module} manual frequency`, { exact: false }).fill(frequency.replace(".", ","));
+    await page.getByLabel(`${module} preset label`, { exact: false }).fill(label);
+    await page.getByLabel(`${module} preset notes`, { exact: false }).fill("Lighthouse test");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const key = `hackrf-webui.${module}-presets.v1`;
+    await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), key)).toContain(label);
+    const [saved] = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!), key);
+    await page.locator('nav a[href="/settings"]').click();
+    await expect(page).toHaveURL(/settings$/);
+    const writes = recordWrites(page);
+    await open(page);
+    for (const term of [label, "lighthouse test", frequency.replace(".", ",")]) {
+      await query(page).fill(term);
+      await expect(palette(page).getByRole("option", { name: new RegExp(`${label}.*${frequency} MHz.*${module} preset`, "i") })).toBeVisible();
+    }
+    expect(writes).toEqual([]);
+    await palette(page).getByRole("option", { name: new RegExp(label) }).click();
+    await expect(page.getByRole("region", { name: "Active receiver" })).toContainText(label);
+    await expect.poll(async () => (await (await request.get(sessions)).json()).sessions[0]?.activeChannel)
+      .toMatchObject({ id: saved.id, bandId: "saved", freqMhz: Number(frequency), label, notes: "Lighthouse test" });
+    expect(writes).toEqual(["POST"]);
+  });
+}
+
+test("one corrupt preset list does not hide other modules or offer invalid frequencies", async ({ page }) => {
+  await page.goto("/settings");
+  await page.evaluate(() => {
+    localStorage.setItem("hackrf-webui.custom-stations.v1", "not json");
+    localStorage.setItem("hackrf-webui.airband-presets.v1", JSON.stringify({ label: "broken" }));
+    localStorage.setItem("hackrf-webui.maritime-presets.v1", JSON.stringify([
+      null, { id: "bad", label: "Quartz bad", freqMhz: 99.9 }, { id: "valid", label: "Quartz valid", freqMhz: 162.55 },
+    ]));
+  });
+  await open(page);
+  await query(page).fill("quartz");
+  await expect(palette(page).getByRole("option", { name: /Quartz valid/ })).toBeVisible();
+  await expect(palette(page).getByRole("option", { name: /Quartz bad/ })).toHaveCount(0);
+});
+
 test("capture search queries read-only metadata and transcript text, then navigates by exact ID", async ({ page }) => {
   const sqlite = new Database(path.join(process.cwd(), ".hermes", "e2e", "app.sqlite"), { fileMustExist: true });
   const id = "palette-capture-test";
