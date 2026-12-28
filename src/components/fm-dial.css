@@ -54,7 +54,7 @@
   .fm-readout span { display: none; }
   .fm-dial button { min-width: 33px; }
 }
-@media (max-height: 540px) {
-  .radio-workspace__main:has(.fm-dial) { overflow-y: auto; }
-  .radio-workspace__main:has(.fm-dial) > .overflow-y-auto { min-height: 108px; }
-}
+/* The available height also depends on replay and the dock size. Keep at
+   least one catalog row usable and let the whole FM pane scroll if needed. */
+.radio-workspace__main:has(> .fm-dial) { overflow-y: auto; }
+.radio-workspace__main > .fm-dial + .overflow-y-auto { min-height: 108px; }

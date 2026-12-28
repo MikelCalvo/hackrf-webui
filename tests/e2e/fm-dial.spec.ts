@@ -106,6 +106,40 @@ test("touch-sized FM dial fits a phone alongside catalog and spectrum controls",
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
+test("open spectrum keeps FM stations usable and the waterfall reachable on small screens", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/fm");
+  const dial = page.getByLabel("Dial frequency in MHz");
+  await dial.fill("99.9");
+  await dial.press("Enter");
+  await expect(page.getByLabel("Live FM quality")).toBeVisible();
+  const main = page.getByRole("main");
+  const list = page.getByLabel("FM stations", { exact: true });
+  await main.getByRole("button", { name: "Open", exact: true }).click();
+  const waterfall = main.locator("canvas").last();
+  await expect(waterfall).toBeVisible();
+  for (const [width, height] of [[360, 740], [320, 568], [844, 390], [1366, 768]]) {
+    await page.setViewportSize({ width, height });
+    const first = list.getByRole("button", { name: /^Listen to/ }).first();
+    await expect.poll(() => list.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(76);
+    await first.click({ trial: true });
+    await expect.poll(() => waterfall.evaluate((chart) => {
+      const main = chart.closest("main")!;
+      chart.scrollIntoView({ block: "center" });
+      const area = main.getBoundingClientRect();
+      const box = chart.getBoundingClientRect();
+      return { width: window.innerWidth, visible: box.top >= area.top - 1 && box.bottom <= area.bottom + 1 &&
+        box.right <= area.right + 1 && box.left >= area.left - 1, overflow: main.scrollWidth - main.clientWidth };
+    })).toEqual({ width, visible: true, overflow: 0 });
+    await main.getByRole("button", { name: "Hide", exact: true }).click({ trial: true });
+  }
+  await main.getByRole("button", { name: "Expand", exact: true }).click();
+  await expect.poll(() => list.evaluate((el) => el.clientHeight)).toBeGreaterThanOrEqual(76);
+  await main.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect(dial).toBeInViewport();
+  await expect(dial).toHaveValue("99.90");
+});
+
 test("wheel and drag use the dial step, not the current station list", async ({ page, request }) => {
   await page.goto("/fm");
   const dial = page.getByLabel("Dial frequency in MHz");
