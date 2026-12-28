@@ -469,6 +469,19 @@ class HackRFService {
     return this.stopAndWait();
   }
 
+  // An ACK on stderr confirms the tune, not the contents of the MP3 pipe.
+  // SEEK holds PCM at the producer until the session accepts a destination.
+  resumeWfmAudio(sessionId: string, freqHz: number): boolean {
+    const active = this.activeStream;
+    if (!active || active.session.id !== sessionId || active.session.demodMode !== "wfm"
+      || active.session.phase !== "running" || active.session.pendingFreqHz !== null
+      || active.session.freqHz !== freqHz) return false;
+    if (active.source === "simulator") return true;
+    if (!active.hackrf.stdin?.writable) return false;
+    active.hackrf.stdin.write(`LISTEN ${freqHz}\n`);
+    return true;
+  }
+
   /**
    * Retune the active audio stream to a new frequency without restarting any process.
    * Returns true if the command was sent, false if there is no compatible active stream.
@@ -479,6 +492,7 @@ class HackRFService {
     mode?: AudioDemodMode,
     activityCapture?: ActivityCaptureRequestMeta | null,
     expectedSessionId?: string | null,
+    intent: "tune" | "seek" = "tune",
   ): boolean {
     if (!this.activeStream) return false;
     if (expectedSessionId && this.activeStream.session.id !== expectedSessionId) {
@@ -530,7 +544,8 @@ class HackRFService {
     if (this.activeStream.source === "native") {
       const { hackrf } = this.activeStream;
       if (!hackrf.stdin?.writable) return false;
-      hackrf.stdin.write(`FREQ ${freqHz}\n`);
+      const command = intent === "seek" && this.activeStream.session.demodMode === "wfm" ? "SEEK" : "FREQ";
+      hackrf.stdin.write(`${command} ${freqHz}\n`);
     }
 
     this.activeStream.retuneDescriptorRollback = previousDescriptor;

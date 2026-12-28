@@ -27,6 +27,7 @@ type Search = {
   deadline: number;
   windowStart: number;
   frames: SpectrumFrame[];
+  audioHeld: boolean;
   stage: "measure" | "select" | "cancel" | "restore";
 };
 
@@ -230,7 +231,7 @@ export class FmSession {
         }
         const now = Date.now();
         this.search = { origin: this.activeStation, direction: patch.seek, deadline: now + SEARCH_LIMIT_MS,
-          windowStart: now, frames: [], stage: "measure" };
+          windowStart: now, frames: [], audioHeld: false, stage: "measure" };
         this.seekMessage = "";
       }
       this.publishSnapshot(this.lastError || (this.search ? "Searching FM…" : this.seekMessage));
@@ -398,13 +399,14 @@ export class FmSession {
   // Search only moves an already-owned, idle WFM stream. A failed in-place
   // command must never take the manual tune fallback of starting a new stream.
   private moveSearch(target: RadioSessionFmStation) {
-    if (!this.streamId || !hackrfService.retune(hzOf(target), streamLabel(target), "wfm", null, this.streamId)) {
+    if (!this.streamId || !hackrfService.retune(hzOf(target), streamLabel(target), "wfm", null, this.streamId, "seek")) {
       if (this.search?.stage === "restore") return this.failRestore();
       this.seekMessage = "FM search stopped: the receiver is not ready.";
       this.restoreOrigin();
       return;
     }
     // Keep the requested station at the origin until selection succeeds.
+    if (this.search) this.search.audioHeld = true;
     this.pendingStation = target;
     this.state = "tuning";
     this.retuneStartedAt = Date.now();
@@ -417,10 +419,19 @@ export class FmSession {
     this.publishError(this.seekMessage);
   }
 
+  private resumeSearchAudio(station: RadioSessionFmStation): boolean {
+    if (!this.search?.audioHeld) return true;
+    if (this.streamId && hackrfService.resumeWfmAudio(this.streamId, hzOf(station))) return true;
+    this.seekMessage = "Could not resume FM audio. Select a station to retry or stop the receiver.";
+    this.publishError(this.seekMessage);
+    return false;
+  }
+
   private restoreOrigin() {
     const search = this.search;
     if (!search || this.pendingStation) return;
     if (sameStation(this.activeStation, search.origin)) {
+      if (!this.resumeSearchAudio(search.origin)) return;
       this.search = null;
       this.publishSnapshot(this.seekMessage);
       return;
@@ -481,6 +492,7 @@ export class FmSession {
         this.search.windowStart = Date.now();
         this.search.frames = [];
       } else {
+        if (!this.resumeSearchAudio(target)) return true;
         this.request.station = target;
         if (this.search?.stage === "restore") {
           this.seekMessage = `${this.seekMessage} Returned to ${target.freqMhz} MHz.`;

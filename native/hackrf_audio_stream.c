@@ -6,6 +6,7 @@
 #include <math.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,7 +56,7 @@ typedef struct {
 typedef struct {
     hackrf_device* device;
     demod_mode_t mode;
-    uint64_t freq_hz;
+    _Atomic uint64_t freq_hz;
     uint64_t tuned_freq_hz;
     uint32_t sample_rate;
     uint32_t rf_rate;
@@ -71,8 +72,15 @@ typedef struct {
     uint64_t duration_samples;
     double duration_seconds;
     bool finite_duration;
-    bool stop_requested;
+    atomic_bool stop_requested;
     bool mute_audio;
+    // Odd epochs are seek-only: spectrum and levels, never PCM. Only a
+    // confirmed listening decision starts a new even epoch. The callback
+    // owns the DSP state; the command thread only posts transitions.
+    atomic_uint wfm_epoch;
+    unsigned int callback_epoch;
+    uint32_t discard_transfers;
+    uint32_t queue_depth;
     char* record_path;
     FILE* record_fp;
     uint64_t recorded_audio_samples;
@@ -893,7 +901,10 @@ static int emit_audio_sample(stream_state_t* state, double sample)
     sample *= (agc_target / state->agc_level) * state->audio_gain;
     pcm = (int16_t) clamp_pcm16(sample);
 
-    if (!state->mute_audio) {
+    // Check at the producer, before either stdout or FFmpeg can queue a
+    // probe. A transfer already in progress cannot join a newer epoch.
+    if (!state->mute_audio && (state->mode != DEMOD_WFM ||
+            (!(state->callback_epoch & 1U) && state->callback_epoch == atomic_load(&state->wfm_epoch)))) {
         if (fwrite(&pcm, sizeof(pcm), 1, stdout) != 1) {
             return -1;
         }
@@ -1037,6 +1048,21 @@ static void process_iq_sample(stream_state_t* state, int8_t raw_i, int8_t raw_q)
     process_demod_audio(state, demod);
 }
 
+static void reset_wfm_filters(stream_state_t* s)
+{
+    memset(s->rf_decimator.hist_i, 0, sizeof(double) * s->rf_decimator.length);
+    memset(s->rf_decimator.hist_q, 0, sizeof(double) * s->rf_decimator.length);
+    memset(s->audio_decimator.hist, 0, sizeof(double) * s->audio_decimator.length);
+    s->rf_decimator.pos = s->rf_decimator.phase = 0;
+    s->audio_decimator.pos = s->audio_decimator.phase = 0;
+    s->have_prev_iq = false;
+    s->dc_estimate = s->hp_prev_x = s->hp_prev_y = s->deemph_y = 0;
+    s->agc_level = 1.0;
+    s->spectrum_pos = s->spectrum_count = 0;
+    s->report_count = s->report_rf_count = s->report_iq_pairs = s->report_rail_hits = 0;
+    s->report_sum_sq = s->report_rf_sum_sq = s->report_peak = 0;
+}
+
 static int rx_callback(hackrf_transfer* transfer)
 {
     stream_state_t* state = (stream_state_t*) transfer->rx_ctx;
@@ -1045,6 +1071,21 @@ static int rx_callback(hackrf_transfer* transfer)
 
     if (g_signal_stop || state->stop_requested) {
         return 1;
+    }
+
+    if (state->mode == DEMOD_WFM) {
+        const unsigned int epoch = atomic_load(&state->wfm_epoch);
+        if (epoch != state->callback_epoch) {
+            state->callback_epoch = epoch;
+            // No libhackrf calls from the USB thread. Skip completions
+            // already queued at the return, not a guessed wall-clock delay.
+            state->discard_transfers = (epoch & 1U) ? 0 : state->queue_depth;
+            reset_wfm_filters(state);
+        }
+        if (state->discard_transfers > 0) {
+            state->discard_transfers--;
+            return 0;
+        }
     }
 
     if (state->record_iq_fp && transfer->valid_length > 0) {
@@ -1060,7 +1101,7 @@ static int rx_callback(hackrf_transfer* transfer)
 
     for (index = 0; index + 1 < transfer->valid_length; index += 2) {
         process_iq_sample(state, signed_buffer[index], signed_buffer[index + 1]);
-        if (g_signal_stop || state->stop_requested) {
+        if (g_signal_stop || atomic_load_explicit(&state->stop_requested, memory_order_relaxed)) {
             return 1;
         }
     }
@@ -1254,6 +1295,9 @@ int main(int argc, char** argv)
     setvbuf(stderr, NULL, _IOLBF, 0);
 
     memset(&state, 0, sizeof(state));
+    atomic_init(&state.wfm_epoch, 0);
+    atomic_init(&state.stop_requested, false);
+    atomic_init(&state.freq_hz, 0);
     state.mode = DEMOD_AM;
     state.sample_rate = 2000000;
     state.audio_rate = 50000;
@@ -1264,12 +1308,15 @@ int main(int argc, char** argv)
 
     while ((opt = getopt(argc, argv, "f:m:l:g:G:r:a:t:R:o:q:P:X:Qh")) != -1) {
         switch (opt) {
-        case 'f':
-            if (parse_u64(optarg, &state.freq_hz) != 0) {
+        case 'f': {
+            uint64_t freq_hz;
+            if (parse_u64(optarg, &freq_hz) != 0) {
                 fprintf(stderr, "Invalid frequency: %s\n", optarg);
                 return 1;
             }
+            state.freq_hz = freq_hz;
             break;
+        }
         case 'm':
             if (parse_mode(optarg, &state.mode) != 0) {
                 fprintf(stderr, "Invalid mode: %s\n", optarg);
@@ -1498,6 +1545,13 @@ int main(int argc, char** argv)
         fflush(stderr);
     }
 
+    if (state.mode == DEMOD_WFM) {
+        state.queue_depth = hackrf_get_transfer_queue_depth(state.device);
+        if (!state.queue_depth) {
+            fprintf(stderr, "Could not determine RX transfer queue depth.\n");
+            goto cleanup;
+        }
+    }
     result = hackrf_start_rx(state.device, rx_callback, &state);
     if (result != HACKRF_SUCCESS) {
         fprintf(stderr, "hackrf_start_rx() failed: %s\n", hackrf_error_name(result));
@@ -1509,20 +1563,30 @@ int main(int argc, char** argv)
         int  cmd_len = 0;
 
         while (!g_signal_stop && !state.stop_requested && hackrf_is_streaming(state.device) == HACKRF_TRUE) {
-            /* Drain stdin for retune commands: "FREQ <hz>\n" */
+            /* FREQ tunes directly. WFM SEEK stays silent until LISTEN. */
             char ch;
             while (read(STDIN_FILENO, &ch, 1) == 1) {
                 if (ch == '\n' || cmd_len >= (int)sizeof(cmd_buf) - 1) {
                     cmd_buf[cmd_len] = '\0';
                     cmd_len = 0;
                     unsigned long long new_freq_ull = 0;
-                    if (sscanf(cmd_buf, "FREQ %llu", &new_freq_ull) == 1 && new_freq_ull > 0) {
+                    const bool seek = state.mode == DEMOD_WFM &&
+                        sscanf(cmd_buf, "SEEK %llu", &new_freq_ull) == 1;
+                    if (state.mode == DEMOD_WFM && sscanf(cmd_buf, "LISTEN %llu", &new_freq_ull) == 1) {
+                        if (new_freq_ull == state.freq_hz && (atomic_load(&state.wfm_epoch) & 1U)) {
+                            atomic_fetch_add(&state.wfm_epoch, 1U);
+                        }
+                    } else if ((seek || sscanf(cmd_buf, "FREQ %llu", &new_freq_ull) == 1) && new_freq_ull > 0) {
+                        if (seek) {
+                            const unsigned int epoch = atomic_load(&state.wfm_epoch);
+                            atomic_store(&state.wfm_epoch, (epoch + 1U) | 1U);
+                        }
                         const uint64_t next_freq_hz = (uint64_t) new_freq_ull;
                         const uint64_t next_tuned_freq_hz = next_freq_hz + state.tune_offset_hz;
                         if (state.record_fp || state.record_iq_fp) {
                             close_activity_recordings(&state, true);
                         }
-                        reset_activity_detector(&state, true);
+                        if (!seek) reset_activity_detector(&state, true);
                         result = hackrf_set_freq(state.device, next_tuned_freq_hz);
                         if (result == HACKRF_SUCCESS) {
                             state.freq_hz = next_freq_hz;
