@@ -44,6 +44,8 @@ FM station search accepts a name or frequency, including `88,9` and `88.9 MHz`. 
 
 **RDS** reads the live FM broadcast, not the station catalog. A station may send a short name (PS), RadioText, program type, alternative frequencies or RT+ song tags. Reception and the transmitted fields vary. [How RDS works](docs/runtime.md#live-fm-rds).
 
+**FM reception history** keeps the original catalog and your presets alongside signals observed at your receiver. During playback, open the [band explorer](docs/runtime.md#fm-reception-history-and-band-scans) to scan 87.5–108 MHz, listen to discoveries or compare two completed scans.
+
 While listening to FM, use **−10**, **−30** or the timeline to replay recent audio. Pause listening without stopping reception, select **Go live** to catch up or **Clip** to download a WAV. On a phone, tap the rewind icon in the RX bar first. [Buffer length, browser support and clip selection](docs/runtime.md#fm-replay).
 
 Press **Ctrl+K** (⌘K on Mac) or choose the magnifying glass to open the command palette. Search the selected or configured country's FM catalog, saved FM, Airband and Maritime presets, built-in channels including PMR, or saved recordings. Try `99,9` or `Open spectrum`. Use ↑/↓ then Enter to run a command, or Escape to cancel. Searching alone never tunes the receiver.

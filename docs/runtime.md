@@ -58,6 +58,18 @@ This information comes from the **live** frequency, even when listening to earli
 
 The native WFM receiver taps the 57 kHz subcarrier in the 500 kHz FM multiplex before filtering the mono audio. It uses the existing IQ stream, not a second USB connection or an online lookup. With telemetry enabled (`-R`), only groups with all four checkwords and the correct block offsets reach the server. Exploratory seek steps are excluded. If you reuse an older native binary, rebuild it with `npm run build:native` before testing RDS. Do not rebuild underneath a running receiver.
 
+### FM reception history and band scans
+
+Catalog names describe a reference list, not a radio measurement. Two stations can use the same frequency. Use **Station details** to compare the live broadcast with earlier observations. A different PI is a reason to check a frequency, not proof that a preset is wrong. PS names can change even when the PI stays the same. Neither listening nor scanning edits the catalog, manual presets or favorites.
+
+Tune a station first. A band scan pauses playback and clears the replay buffer. It sweeps overlapping windows from 87.5 to 108 MHz, then revisits candidates on a 100 kHz grid with audio muted. The same receiver checks for RDS or a persistent signal centered on the channel. The results are **not** an exhaustive station list. A weak signal can be missed, a non-broadcast signal can look like FM, and a short visit may not recover a station name. Estimated SNR is relative to the measured background, not calibrated field strength.
+
+Cancel to return to the original frequency. The server waits for the receiver to confirm its return before resuming audio. If confirmation fails, reselect the station or stop the receiver. Closing the panel is not cancellation. Stopping the receiver ends the scan without starting another stream. Incomplete runs are labeled separately. Compare completed scans under similar gain and antenna conditions: a missing signal means it was not confirmed on that pass.
+
+Local SQLite history separates simulator and hardware, and groups observations by receiver area at tune time, not the station's transmitter or search filters. Catalog mode uses the configured city or country. Map and GPS positions are rounded to two decimal places. Unconfigured sessions use Local. Retune after changing location. History stores reception times, estimated SNR when available, confirmed PI variants, short PS names and announced alternative frequencies. It does not store RadioText, RT+ song fields or precise GPS tracks. **Live RDS** in the receiver bar refers to the current broadcast, even during replay.
+
+The FM session accepts `PATCH /api/radio/sessions/{id}` with `{"scan":"start"}` or `{"scan":"cancel"}` alone. `GET /api/fm/history?site=local` reads that site's station history and recent runs; there is no client endpoint for submitting measurements. For the native helper, `SEEK` and `SURVEY` both suppress PCM until `LISTEN`. Only `SURVEY` enables private RDS verification on the probe. Rebuild the native helper and server together.
+
 ### FM replay
 
 During a native FM retune, playback waits for the receiver to confirm the new frequency. A rejected change resumes the previous station live. If no reply arrives within five seconds, the RX strip reports the missing confirmation instead of guessing the frequency. A late reply can still settle the change. Selecting the station again after that warning opens a fresh audio stream in the same session.
