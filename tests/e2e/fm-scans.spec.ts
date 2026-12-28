@@ -41,7 +41,7 @@ async function installFixture(page: Page, baseURL: string) {
   let connections = 0;
   let history = populated;
   let historyFailure = false;
-  let blockedHistory: { key: string; gate: Promise<void> } | undefined;
+  let blockedHistory: { key: string; gate: Promise<void>; settle: () => void } | undefined;
   let audio: Buffer | undefined;
   let audioReads = 0;
   const clients = new Set<ServerResponse>();
@@ -73,14 +73,14 @@ async function installFixture(page: Page, baseURL: string) {
     const body = key === site.key ? history : empty;
     const failure = historyFailure;
     historyReads.push(key);
-    const blocked = blockedHistory?.key === key;
-    if (blocked) await blockedHistory?.gate;
+    const blocked = blockedHistory?.key === key ? blockedHistory : undefined;
+    if (blocked) await blocked.gate;
     try {
       await route.fulfill(failure ? { status: 503 } : { json: body });
     } catch (error) {
       // A deliberately delayed request may be aborted when the site changes.
       if (!blocked) throw error;
-    }
+    } finally { blocked?.settle(); }
   }
   const close = async () => {
     server.closeAllConnections();
@@ -147,8 +147,10 @@ async function installFixture(page: Page, baseURL: string) {
     failHistory(fail: boolean) { historyFailure = fail; },
     holdHistory(key: string) {
       let release!: () => void;
-      blockedHistory = { key, gate: new Promise<void>((resolve) => { release = resolve; }) };
-      return () => { release(); blockedHistory = undefined; };
+      let settle!: () => void;
+      const settled = new Promise<void>((resolve) => { settle = resolve; });
+      blockedHistory = { key, settle, gate: new Promise<void>((resolve) => { release = resolve; }) };
+      return () => { release(); blockedHistory = undefined; return settled; };
     },
     enableAudio() {
       audio = execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
@@ -218,6 +220,7 @@ test("compares complete surveys and keeps observed RDS, catalog names, favoritin
   await expect(panel).toContainText("Simulated");
   await panel.getByLabel("Saved survey").selectOption(recent.id);
   await expect(panel.getByRole("img", { name: "Survey frequency plot" })).toBeVisible();
+  await expect(panel.getByText(/^Complete · 2 confirmed ·/)).toBeVisible();
   const match = panel.getByRole("listitem").filter({ hasText: "88.00 MHz" });
   await expect(match).toContainText("Catalog candidates");
   await expect(match).toContainText("Radio Nervion");
@@ -252,6 +255,8 @@ test("compares complete surveys and keeps observed RDS, catalog names, favoritin
   expect(feed.patches).toHaveLength(1);
   expect(feed.patches[0].station?.freqMhz).toBe(106.3);
   await expect.poll(() => feed.audioReads).toBeGreaterThan(0);
+  const replay = receiver(page).getByRole("group", { name: "FM replay" });
+  await expect.poll(async () => Number(await replay.getByRole("slider", { name: "Replay position" }).getAttribute("min"))).toBeLessThan(-1);
 });
 
 test("binds history to the site, ignores delayed old-site data and explains why another-site receiver cannot start", async ({ page, feed }) => {
@@ -271,10 +276,11 @@ test("binds history to the site, ignores delayed old-site data and explains why 
     await expect(panel).toContainText("No saved surveys yet.");
     await expect(panel).toContainText("Tune an FM station at this site");
     await expect(panel.getByRole("button", { name: "Start FM survey" })).toBeDisabled();
-    release();
+    await release();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     await expect(panel.getByLabel("Saved survey")).toHaveCount(0);
     expect(feed.patches).toEqual([]);
-  } finally { release(); }
+  } finally { void release(); }
 });
 
 test("does not read history on other modules and recovers a transient active-site history error", async ({ page, feed }) => {
@@ -314,6 +320,14 @@ test.describe("compact survey panel", () => {
     await page.screenshot({ path: info.outputPath("survey-mobile-320.png") });
     await close.tap();
     await expect(launcher(page)).toBeFocused();
-    expect(feed.patches).toEqual([]);
+    await launcher(page).tap();
+    await panel.getByRole("button", { name: "Start FM survey" }).click();
+    await expect(progress(page)).toBeVisible();
+    await close.tap();
+    await expect(launcher(page)).toBeFocused();
+    expect(await height()).toBe(before);
+    await launcher(page).tap();
+    await expect(panel.getByRole("button", { name: "Cancel FM survey" })).toBeEnabled();
+    expect(feed.patches).toEqual([{ scan: "start" }]);
   });
 });
