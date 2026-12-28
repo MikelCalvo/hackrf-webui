@@ -16,7 +16,7 @@ static const uint32_t groups[][4] = {
     {0x3bc2634, 0x128041, 0x384008b, 0x149616b},
 };
 
-static void feed(stream_state_t *s, int source, double ppm, double seconds)
+static void feed_offset(stream_state_t *s, int source, double ppm, double seconds, double offset_hz)
 {
     static uint8_t bytes[262144];
     const int chunk = source == 5 ? (int)sizeof(bytes) : 32768;
@@ -43,7 +43,7 @@ static void feed(stream_state_t *s, int source, double ppm, double seconds)
         const double rds = source == 4 ? 0 : 2400 * sign * sin(2 * M_PI * clock) * cos(3 * pilot + 1.31);
         // Include mono audio, pilot, L-R energy near the channel edge and
         // a strong unmodulated neighbour at 67 kHz, not an isolated tone.
-        double hz = -250000 + 37000 * sin(2 * M_PI * 777 * t) + 6500 * sin(pilot)
+        double hz = -250000 + offset_hz + 37000 * sin(2 * M_PI * 777 * t) + 6500 * sin(pilot)
             + 10000 * sin(2 * M_PI * 14500 * t) * cos(2 * pilot) + 1700 * sin(2 * M_PI * 67000 * t) + rds;
         phase = remainder(phase + 2 * M_PI * hz / s->sample_rate, 2 * M_PI);
         bytes[pos++] = (uint8_t)(int8_t)round(80 * cos(phase));
@@ -54,6 +54,11 @@ static void feed(stream_state_t *s, int source, double ppm, double seconds)
             pos = 0;
         }
     }
+}
+
+static void feed(stream_state_t *s, int source, double ppm, double seconds)
+{
+    feed_offset(s, source, ppm, seconds, 0);
 }
 
 #ifndef RDS_FEED_ONLY
@@ -67,6 +72,14 @@ int main(int argc, char **argv)
     s.report_interval_samples = audio_only ? 0 : 1000000;
     s.queue_depth = 4;
     assert(configure_mode(&s) == 0);
+    if (argc == 3 && !strcmp(argv[1], "offset")) {
+        s.freq_hz = 100040000;
+        s.report_interval_samples = 10000; // 200 ms, as in the live receiver
+        s.mute_audio = true;
+        feed_offset(&s, 0, 0, 2.45, atoi(argv[2]));
+        cleanup_state(&s);
+        return 0;
+    }
     fprintf(stderr, "@origin\n");
     feed(&s, 0, 62, 0.86);
     fprintf(stderr, "@seek\n");

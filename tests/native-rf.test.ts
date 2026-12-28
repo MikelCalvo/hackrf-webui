@@ -21,6 +21,7 @@ test("native WFM DSP measures IQ rails before gain and resets counters every rep
     assert.equal(tone.status, 0, tone.stderr);
     const peak = parseSpectrumFrameLine(tone.stderr.trim().split("\n")[3])!;
     assert.equal(peak.peakIndex, 64 + offset / 15625, "lower frequencies belong to the left of the dial");
+    assert.ok(Math.abs((peak.wfmOffsetHz ?? Infinity) - offset) < 1000, "measure the signed WFM carrier offset");
   }
   const dsp = spawnSync(exe, [], { encoding: "utf8", timeout: 5000 });
   assert.equal(dsp.status, 0, dsp.stderr);
@@ -32,6 +33,11 @@ test("native WFM DSP measures IQ rails before gain and resets counters every rep
   const frame = parseSpectrumFrameLine(lines[3])!;
   assert.equal(frame.peakIndex, frame.bins.length / 2);
   assert.equal(frame.centerFreqHz, 99_900_000);
+  assert.ok(Math.abs(frame.wfmOffsetHz ?? Infinity) < 1000);
+  assert.equal(frame.bins.length, 128);
+  const legacy = lines[3].split(" wfmOffsetHz=")[0];
+  assert.equal(parseSpectrumFrameLine(legacy)?.wfmOffsetHz, undefined);
+  assert.equal(parseSpectrumFrameLine(`${legacy} wfmOffsetHz=oops`), null);
   const q = estimateFmQuality(frame, null, frame.centerFreqHz, Date.parse(frame.updatedAt));
   assert.equal(q?.noiseDb, null, "below the DFT floor is not measurable noise");
 });

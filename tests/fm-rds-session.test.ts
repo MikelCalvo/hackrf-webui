@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import Module from "node:module";
 import { PassThrough } from "node:stream";
 import { test, type TestContext } from "node:test";
@@ -166,9 +170,9 @@ test("SURVEY is private: fresh groups after ACK, never visible as live RDS, fenc
   assert.equal(device.getWfmRds(id, originHz), null);
 });
 
-function spectrum(hz: number, signal = true) {
+function spectrum(hz: number, signal = true, offset = 0) {
   const bins = Array.from({ length: 128 }, (_, i) => signal && Math.abs(i - 64) < 4 ? 1 : .45);
-  return `SPECTRUM center=${hz} span=2000000 peak=64 bins=${bins.join(",")}\n`;
+  return `SPECTRUM center=${hz} span=2000000 peak=64 bins=${bins.join(",")} wfmOffsetHz=${offset}\n`;
 }
 
 for (const [mhz, offset, expected] of [
@@ -187,15 +191,82 @@ for (const [mhz, offset, expected] of [
   assert.deepEqual(observations.map(({ sample }) => sample.freqHz), expected ? [hz] : []);
 });
 
+test("real WFM groups on a detuned dial remain live but cannot create a discovery", async (t) => {
+  const flags = spawnSync("pkg-config", ["--cflags", "--libs", "libhackrf"], { encoding: "utf8" });
+  if (flags.status !== 0 || spawnSync("cc", ["--version"]).status !== 0) return t.skip("Native compiler required");
+  const dir = mkdtempSync(path.join(tmpdir(), "fm-center-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const exe = path.join(dir, "receiver");
+  execFileSync("cc", ["-std=c11", "-O2", "tests/native-rds.c", "-o", exe, ...flags.stdout.trim().split(/\s+/), "-lm"]);
+  const { current, update, write, tick } = await setup(t);
+  const hz = 100_040_000;
+  await update({ station: { id: `dial:${hz}`, name: "FM 100.04", freqMhz: 100.04 } });
+  write(ack(100.04)); tick();
+  for (const offset of [-40000, 40000, 0]) {
+    const run = spawnSync(exe, ["offset", String(offset)], { encoding: "utf8", timeout: 10000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "");
+    let frames = 0;
+    for (const line of run.stderr.trim().split("\n")) {
+      write(line + "\n");
+      if (line.startsWith("SPECTRUM ")) { frames++; tick(200); }
+    }
+    assert.equal(frames, 12);
+    assert.equal(current().rds?.pi, "E123");
+    assert.equal(current().audioAvailable, true);
+    assert.deepEqual(observations.map(({ sample }) => [sample.freqHz, sample.pi]),
+      offset ? [] : [[hz, "E123"]], `discriminator offset ${offset} Hz`);
+  }
+});
+
+test("off-center or missing spectrum cannot promote a live PI to a reception", async (t) => {
+  const { current, tick, write } = await setup(t);
+  write(group().repeat(2)); tick();
+  assert.equal(current().rds?.pi, "E123");
+  assert.equal(observations.length, 0);
+  const adjacent = Array.from({ length: 128 }, (_, i) => Math.abs(i - 61) <= 2 ? 1 : .40);
+  for (let n = 0; n < 6; n++) {
+    write(`SPECTRUM center=${originHz} span=2000000 peak=61 bins=${adjacent.join(",")}\n` + group().repeat(2));
+    tick();
+  }
+  assert.equal(current().rds?.pi, "E123");
+  assert.equal(observations.length, 0);
+  // The decoder can retain a PI longer than the spectrum window. Never
+  // transfer that PI to a later, centered signal without new groups.
+  tick(1800);
+  for (let n = 0; n < 3; n++) { write(spectrum(originHz)); tick(); }
+  assert.equal(current().rds?.pi, "E123");
+  assert.deepEqual(observations.map(({ sample }) => sample.pi), [null]);
+  write(group(originHz, "CAFE").repeat(2)); tick();
+  assert.deepEqual(observations.map(({ sample }) => sample.pi), [null, "CAFE"]);
+});
+
+test("a new PI cannot inherit the prior carrier or rely on a legacy frame with no offset", async (t) => {
+  const { current, tick, write } = await setup(t);
+  tick();
+  for (let n = 0; n < 3; n++) { write(spectrum(originHz)); tick(); }
+  assert.deepEqual(observations.map(({ sample }) => sample.pi), [null]);
+  write(spectrum(originHz, true, -40_000) + group().repeat(2)); tick();
+  assert.equal(current().rds?.pi, "E123");
+  for (let n = 0; n < 4; n++) {
+    write(spectrum(originHz).replace(" wfmOffsetHz=0", "") + group().repeat(2)); tick();
+  }
+  assert.deepEqual(observations.map(({ sample }) => sample.pi), [null]);
+  for (let n = 0; n < 2; n++) { write(spectrum(originHz) + group()); tick(); }
+  assert.deepEqual(observations.map(({ sample }) => sample.pi), [null, "E123"]);
+});
+
 test("passive history requires reception and excludes stale RDS, free text and all seek probes", async (t) => {
   const { write, tick, current, update } = await setup(t);
   const site = { key: "local", label: "Local" };
   assert.deepEqual(current().site, site);
   for (let i = 0; i < 7; i++) { write(spectrum(originHz, false)); tick(); }
   assert.equal(observations.length, 0);
-  write(group().repeat(2)); tick();
+  write(spectrum(originHz) + group()); tick();
+  write(spectrum(originHz) + group()); tick();
+  assert.ok((observations[0]?.sample.snrDb ?? 0) > 10);
   assert.deepEqual(observations, [{ site, sample: { freqHz: originHz, pi: "E123", ps: "AIR PS",
-    at: Date.now() - 300, snrDb: null, alternativeFrequenciesHz: [103300000] } }]);
+    at: Date.now() - 300, snrDb: observations[0].sample.snrDb, alternativeFrequenciesHz: [103300000] } }]);
   tick(9000);
   assert.equal(observations.length, 1);
   await update({ seek: 1 });
@@ -217,23 +288,29 @@ test("passive history requires reception and excludes stale RDS, free text and a
   assert.ok(observations[1].sample.snrDb! > 10);
   assert.deepEqual(observations[1].site, other);
   storageDown = true;
-  write(group(nextHz, "FACE").repeat(2)); tick();
+  write(spectrum(nextHz) + group(nextHz, "FACE").repeat(2)); tick();
   assert.ok(current().audioAvailable);
   assert.match(current().scanMessage!, /history/i);
 });
 
 test("moving receiver area on the same station needs fresh RDS confirmation", async (t) => {
   const { update, tick, current, write } = await setup(t);
-  write(group().repeat(2)); tick();
+  tick();
+  write(spectrum(originHz) + group()); tick();
+  write(spectrum(originHz) + group()); tick();
   assert.equal(current().rds?.pi, "E123");
+  assert.equal(observations[0].sample.pi, "E123");
   const site = { key: "city:test", label: "Other" };
   await update({ station: origin, site });
   assert.deepEqual(current().site, site);
   assert.equal(current().rds, null);
-  write(group()); tick();
+  tick();
+  write(spectrum(originHz) + group()); tick();
+  assert.equal(current().rds, null);
   assert.equal(observations.length, 1);
-  write(group()); tick();
+  write(spectrum(originHz) + group()); tick();
   assert.deepEqual(observations[1].site, site);
+  assert.equal(observations[1].sample.pi, "E123");
 });
 
 test("two-phase survey keeps the origin, rechecks candidates, and resumes only after a restore ACK", async (t) => {
@@ -260,12 +337,15 @@ test("two-phase survey keeps the origin, rechecks candidates, and resumes only a
       write(ack(scan.freqHz / 1e6));
     }
     const hz = scan.freqHz;
-    write(spectrum(hz, hz === 88e6 || (hz === 89e6 && scan.stage === "sweep")));
+    // 89 disappears, 90 has decodable RDS but the carrier is 40 kHz off.
+    const signal = hz === 88e6 || hz === 90e6 || (hz === 89e6 && scan.stage === "sweep");
+    write(spectrum(hz, signal, hz === 90e6 ? 40000 : 0));
+    if ((hz === 89e6 || hz === 90e6) && scan.stage === "verify") write(group(hz, "DEAD").repeat(2));
     if (hz === 88e6) write(group(hz, "CDEF").repeat(2));
     tick();
   }
   assert.equal(current().scan, null);
-  assert.deepEqual(commands.slice(-4), ["SURVEY 88000000\n", "SURVEY 89000000\n", "SEEK 99900000\n", "LISTEN 99900000\n"]);
+  assert.deepEqual(commands.slice(-5), ["SURVEY 88000000\n", "SURVEY 89000000\n", "SURVEY 90000000\n", "SEEK 99900000\n", "LISTEN 99900000\n"]);
   assert.equal(drivers.size, 1);
   assert.equal(scans.length, 1);
   assert.equal(scans[0].status, "complete");
