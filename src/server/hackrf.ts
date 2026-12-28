@@ -125,6 +125,7 @@ type NativeRdsState = {
   decoder: FmRdsDecoder;
   epoch: number;
   suspended: boolean;
+  survey: boolean;
   disconnected: boolean;
   stopping: boolean;
 };
@@ -153,11 +154,11 @@ function resetRds(stream: ActiveStream): void {
   }
 }
 
-function listeningRds(stream: ActiveStream): NativeRdsState | null {
+function listeningRds(stream: ActiveStream, survey = false): NativeRdsState | null {
   if (stream.source !== "native" || stream.session.demodMode !== "wfm" ||
     stream.session.phase !== "running" || stream.session.pendingFreqHz !== null) return null;
   const rds = stream.rds;
-  return rds && !rds.suspended && !rds.disconnected && !rds.stopping ? rds : null;
+  return rds && (survey ? rds.survey : !rds.suspended) && !rds.disconnected && !rds.stopping ? rds : null;
 }
 
 function audioRateForMode(mode: AudioDemodMode): string {
@@ -401,6 +402,7 @@ class HackRFService {
       this.activeStream.captureContext.descriptor = { ...this.activeStream.retuneDescriptorRollback };
     }
 
+    if (this.activeStream.source === "native" && this.activeStream.rds) this.activeStream.rds.survey = false;
     resetRds(this.activeStream);
     this.activeStream.session.phase = "running";
     this.activeStream.session.phaseSince = new Date().toISOString();
@@ -514,12 +516,19 @@ class HackRFService {
     return listeningRds(active)?.decoder.snapshot(freqHz, Date.now()) ?? null;
   }
 
+  getWfmSurveyRds(streamId: string, freqHz: number): FmRds | null {
+    const active = this.activeStream;
+    if (!active || active.session.id !== streamId || active.session.freqHz !== freqHz) return null;
+    return listeningRds(active, true)?.decoder.snapshot(freqHz, Date.now()) ?? null;
+  }
+
   // A seek can start and end at the origin without ever issuing a native command.
   suspendWfmRds(streamId: string | null, suspended: boolean): void {
     const active = this.activeStream;
     if (active?.source !== "native" || active.session.id !== streamId || !active.rds ||
       active.rds.suspended === suspended) return;
     active.rds.suspended = suspended;
+    active.rds.survey = false;
     resetRds(active);
   }
 
@@ -547,7 +556,7 @@ class HackRFService {
     mode?: AudioDemodMode,
     activityCapture?: ActivityCaptureRequestMeta | null,
     expectedSessionId?: string | null,
-    intent: "tune" | "seek" = "tune",
+    intent: "tune" | "seek" | "survey" = "tune",
   ): boolean {
     if (!this.activeStream) return false;
     if (expectedSessionId && this.activeStream.session.id !== expectedSessionId) {
@@ -576,7 +585,7 @@ class HackRFService {
       && this.activeStream.session.pendingFreqHz === null
       && this.activeStream.session.pendingLabel === null;
 
-    if (sameTarget) {
+    if (sameTarget && intent === "tune") {
       const shouldUpdatePendingSegment = Boolean(
         activityCapture
         && (
@@ -613,12 +622,14 @@ class HackRFService {
     this.activeStream.session.pendingLabel = label;
     this.activeStream.telemetry = null;
     this.activeStream.session.telemetry = null;
-    if (intent === "seek" && this.activeStream.source === "native" && this.activeStream.rds) {
-      this.activeStream.rds.suspended = true;
+    if (this.activeStream.source === "native" && this.activeStream.rds) {
+      this.activeStream.rds.survey = intent === "survey";
+      if (intent !== "tune") this.activeStream.rds.suspended = true;
     }
     resetRds(this.activeStream);
     if (stdin) {
-      const command = intent === "seek" && this.activeStream.session.demodMode === "wfm" ? "SEEK" : "FREQ";
+      const command = intent === "tune" || this.activeStream.session.demodMode !== "wfm" ? "FREQ"
+        : intent === "survey" ? "SURVEY" : "SEEK";
       stdin.write(`${command} ${freqHz}\n`);
     }
 
@@ -737,7 +748,7 @@ class HackRFService {
     const activeStream: NativeActiveStream = {
       source: "native",
       rds: mode === "wfm" ? {
-        decoder: new FmRdsDecoder(), epoch: 0, suspended: false,
+        decoder: new FmRdsDecoder(), epoch: 0, suspended: false, survey: false,
         disconnected: observation.link.state === "disconnected", stopping: false,
       } : null,
       session,
@@ -1059,7 +1070,7 @@ class HackRFService {
         if (group || /^\s*RDS\b/.test(line)) {
           if (!group) continue; // Malformed RDS must not fall through to ordinary telemetry.
           const active = source();
-          const rds = active && listeningRds(active);
+          const rds = active && (listeningRds(active) ?? listeningRds(active, true));
           const freqHz = Number(group[1]);
           // A partial line cannot span a control boundary, even if the tuner
           // returns to its former frequency before the line is completed.
