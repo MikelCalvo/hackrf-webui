@@ -98,6 +98,7 @@ async function fixture(page: Page, baseURL: string) {
         return route.fulfill({ status: 204 });
       }
       if (method === "GET") {
+        if (pathname === "/api/fm/history") return route.fulfill({ json: { simulated: false, stations: [], scans: [] } });
         if (pathname === "/api/hardware") return route.fulfill({ json: { state: "ready", available: true, product: "Fixture receiver", activeStream: null } });
         if (pathname === "/api/runtime/diagnostics") return route.fulfill({ json: { warnings: [], services: { ais: { state: "idle" }, adsb: { state: "idle" } } } });
         if (["/api/settings", "/api/activity-summary", "/api/command-palette", "/api/library", "/api/spectrum"].includes(pathname)) {
@@ -152,6 +153,26 @@ const test = base.extend<{ feed: Awaited<ReturnType<typeof fixture>> }>({
     finally { await feed.close(); }
     expect(feed.unexpected).toEqual([]);
   },
+});
+
+test("receiver bar labels live text separately and clears it on a scan or feed loss", async ({ page, feed }) => {
+  await page.goto("/fm");
+  const bar = page.getByRole("region", { name: "Active receiver" });
+  await expect(status(page)).toContainText("Searching");
+  feed.publish({ rds: decoded() });
+  await expect(bar).toContainText(station.name);
+  await expect(bar).toContainText("Live RDS");
+  await expect(bar).toContainText(radioText);
+  await expect(bar.locator("em")).toHaveCount(0);
+  feed.publish({ scan: { id: "scan", originHz: 99900000, stage: "sweep", index: 1, total: 21,
+    freqHz: 88000000, cancelling: false, found: 0 } });
+  await expect(bar).not.toContainText(radioText);
+  await expect(tuner(page).getByLabel("Dial frequency in MHz")).toBeDisabled();
+  await expect(status(page)).toHaveCount(0);
+  feed.publish({ scan: null, rds: decoded() });
+  await expect(bar).toContainText(radioText);
+  feed.disconnect();
+  await expect(bar).not.toContainText(radioText);
 });
 
 test("shows synchronized live fields without changing the catalog or receiver", async ({ page, feed }, info) => {
