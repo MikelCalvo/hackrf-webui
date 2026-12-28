@@ -102,8 +102,9 @@ test("FM retunes in place and the player survives navigation", async ({ page, re
   await page.getByRole("button", { name: /add preset/i }).click();
   const tune = page.getByLabel("Tune FM frequency");
   const bar = page.getByRole("region", { name: "Active receiver" });
+  const player = bar.locator("audio");
   let first = "";
-  for (const freq of ["99.9", "100.5"]) {
+  for (const freq of ["99.9", "100.5", "99.9"]) {
     await page.getByLabel("FM preset frequency").fill(freq);
     await tune.click();
     await expect(bar).toContainText(`${freq} MHz`);
@@ -112,10 +113,12 @@ test("FM retunes in place and the player survives navigation", async ({ page, re
     expect(active.id).toBe(first);
     await expect.poll(async () => (await (await request.get("/api/hardware")).json()).activeStream?.freqHz)
       .toBe(Number(freq) * 1_000_000);
+    // Let replay mount before the next change. Counting only audio[src] misses
+    // detached sources that have left stale audio elements in the receiver.
+    await expect(bar.getByRole("group", { name: "FM replay" })).toBeVisible();
+    await expect(player).toHaveCount(1);
+    await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.1);
   }
-  const player = bar.locator("audio[src]");
-  await expect(player).toHaveCount(1);
-  await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0.1);
   const url = await player.getAttribute("src");
   await page.locator('nav a[href="/sigint"]').click();
   await expect(page).toHaveURL(/sigint$/);

@@ -130,7 +130,7 @@ function ReceiverBar({ session, listen }: { session: RadioSessionSnapshot; liste
         {recording && <b className="mr-2 text-rose-300">REC</b>}{state}
       </span>
       <audio key={station ?? "native"} ref={audio} preload="none" onError={() => setResume(true)} onEnded={() => setResume(true)} />
-      {station && replay && freq && <FmReplay key={station} node={replay} frequency={freq} />}
+      {station && replay && freq && <FmReplay key={`replay:${station}`} node={replay} frequency={freq} />}
       {session.kind !== "ais" && session.kind !== "adsb" && (
         <div className="rx-sound">
           {(!enabled || resume) && <button type="button" aria-label="Resume receiver audio" title="Resume audio" onClick={() => {
