@@ -1,4 +1,5 @@
 import type { ActivityLogEntry } from "@/lib/activity-events";
+import type { FmRds } from "@/lib/fm-rds";
 import type { AudioControls, RadioChannel } from "@/lib/radio";
 import type {
   AdsbRuntimeStatus,
@@ -144,6 +145,7 @@ export type FmSessionSnapshot = {
   activeStation: RadioSessionFmStation | null;
   pendingStation: RadioSessionFmStation | null;
   streamId: string | null;
+  rds?: FmRds | null;
   telemetry: SignalLevelTelemetry | null;
   spectrum: SpectrumFrame | null;
   audioAvailable: boolean;

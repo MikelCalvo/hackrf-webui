@@ -31,9 +31,13 @@ export class RadioEventBus {
   }
 
   publish(event: RadioSessionEvent): void {
+    // Keep broadcast text in live events, not in the diagnostics history.
+    const recorded = event.snapshot.kind === "fm" && event.snapshot.rds
+      ? { ...event, snapshot: { ...event.snapshot, rds: null } }
+      : event;
     this.recentEvents.push({
       at: new Date().toISOString(),
-      event,
+      event: recorded,
     });
     if (this.recentEvents.length > MAX_RECORDED_EVENTS) {
       this.recentEvents.splice(0, this.recentEvents.length - MAX_RECORDED_EVENTS);

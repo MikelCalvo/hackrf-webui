@@ -106,6 +106,11 @@ export class FmSession {
     return !this.stopped && !this.search && !this.pendingStation && this.streamId !== null && this.state === "active";
   }
 
+  private get rds(): FmSessionSnapshot["rds"] {
+    if (!this.audioAvailable || !this.streamId || !this.activeStation) return null;
+    return hackrfService.getWfmRds(this.streamId, hzOf(this.activeStation));
+  }
+
   private buildSnapshot(message: string): FmSessionSnapshot {
     return {
       id: this.id,
@@ -118,6 +123,7 @@ export class FmSession {
       activeStation: cloneStation(this.activeStation),
       pendingStation: cloneStation(this.pendingStation),
       streamId: this.streamId,
+      rds: this.rds,
       telemetry: this.telemetry,
       spectrum: this.spectrum,
       seeking: this.state === "error" ? null : this.search?.direction ?? null,
@@ -164,10 +170,11 @@ export class FmSession {
     });
   }
 
-  getSnapshot(): RadioSessionSnapshot {
+  getSnapshot(): FmSessionSnapshot {
     const snapshot = this.store.get(this.id);
     if (snapshot?.kind === "fm") {
-      return snapshot;
+      // Do not serve expired or retired RDS between telemetry polls.
+      return { ...snapshot, rds: this.rds };
     }
     return this.buildSnapshot("FM session is initializing.");
   }
@@ -232,6 +239,7 @@ export class FmSession {
         const now = Date.now();
         this.search = { origin: this.activeStation, direction: patch.seek, deadline: now + SEARCH_LIMIT_MS,
           windowStart: now, frames: [], audioHeld: false, stage: "measure" };
+        hackrfService.suspendWfmRds(this.streamId, true);
         this.seekMessage = "";
       }
       this.publishSnapshot(this.lastError || (this.search ? "Searching FM…" : this.seekMessage));
@@ -241,7 +249,9 @@ export class FmSession {
     if (this.search && !patch.station) throw new Error("Cancel the FM search before changing gain.");
     // A manual selection supersedes an outstanding search. Retire that
     // stream instead of settling its ACK as a new manual listening choice.
-    const replaceSearch = !!this.search && (!!this.pendingStation || !sameStation(this.activeStation, this.search.origin));
+    const replaceSearch = !!this.search && (this.search.audioHeld || !!this.pendingStation ||
+      !sameStation(this.activeStation, this.search.origin));
+    if (this.search && !replaceSearch) hackrfService.suspendWfmRds(this.streamId, false);
     this.search = null;
     this.seekMessage = "";
     // A native acknowledgement can arrive between two updates, before tick().
@@ -420,7 +430,11 @@ export class FmSession {
   }
 
   private resumeSearchAudio(station: RadioSessionFmStation): boolean {
-    if (!this.search?.audioHeld) return true;
+    if (!this.search) return true;
+    if (!this.search.audioHeld) {
+      hackrfService.suspendWfmRds(this.streamId, false);
+      return true;
+    }
     if (this.streamId && hackrfService.resumeWfmAudio(this.streamId, hzOf(station))) return true;
     this.seekMessage = "Could not resume FM audio. Select a station to retry or stop the receiver.";
     this.publishError(this.seekMessage);

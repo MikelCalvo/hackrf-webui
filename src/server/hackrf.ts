@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createReadStream, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { Readable } from "node:stream";
 import path from "node:path";
@@ -15,9 +16,12 @@ import type {
   StreamRequest,
   StreamSessionSnapshot,
 } from "@/lib/types";
+import { FM_HIGH, FM_LOW } from "@/lib/fm-tuner";
+import type { FmRds } from "@/lib/fm-rds";
 import { TELEMETRY_REPORT_INTERVAL_MS } from "@/lib/signal-activity";
 import { adsbRuntime } from "@/server/adsb-runtime";
 import { persistCapturedActivity } from "@/server/activity-events";
+import { FmRdsDecoder } from "@/server/fm-rds";
 import { hackrfDeviceService } from "@/server/hackrf-device";
 import { hackrfProductLabel, parseHackrfInfoOutput } from "@/server/hackrf-info";
 import { terminateChildProcess } from "@/server/process-lifecycle";
@@ -35,6 +39,7 @@ import {
   isHackrfSimulatorEnabled,
 } from "@/server/hackrf-simulator";
 
+const RDS_RE = /^RDS freq=([1-9]\d{7,8}) blocks=([0-9A-F]{4}(?:,[0-9A-F]{4}){3})(?![\s\S])/;
 const LEVEL_RE = /LEVEL rms=([0-9.]+) peak=([0-9.]+) rf=([0-9.]+)(?: clipped=(\d+) samples=(\d+))?/;
 const RECORDING_OPEN_WAV_RE = /^Recording activity WAV: (.+)$/;
 const RECORDING_OPEN_IQ_RE = /^Recording activity IQ: (.+)$/;
@@ -116,8 +121,17 @@ type ActiveStreamBase = {
   captureContext: StreamCaptureContext | null;
 };
 
+type NativeRdsState = {
+  decoder: FmRdsDecoder;
+  epoch: number;
+  suspended: boolean;
+  disconnected: boolean;
+  stopping: boolean;
+};
+
 type NativeActiveStream = ActiveStreamBase & {
   source: "native";
+  rds: NativeRdsState | null;
   hackrf: ReturnType<typeof spawn>;
   ffmpeg: ReturnType<typeof spawn>;
   morsePcmDir: string | null;
@@ -131,6 +145,20 @@ type SimulatedActiveStream = ActiveStreamBase & {
 };
 
 type ActiveStream = NativeActiveStream | SimulatedActiveStream;
+
+function resetRds(stream: ActiveStream): void {
+  if (stream.source === "native" && stream.rds) {
+    stream.rds.epoch++;
+    stream.rds.decoder.reset();
+  }
+}
+
+function listeningRds(stream: ActiveStream): NativeRdsState | null {
+  if (stream.source !== "native" || stream.session.demodMode !== "wfm" ||
+    stream.session.phase !== "running" || stream.session.pendingFreqHz !== null) return null;
+  const rds = stream.rds;
+  return rds && !rds.suspended && !rds.disconnected && !rds.stopping ? rds : null;
+}
 
 function audioRateForMode(mode: AudioDemodMode): string {
   switch (mode) {
@@ -345,6 +373,7 @@ class HackRFService {
       this.activeStream.captureContext.descriptor = { ...this.activeStream.pendingRetuneDescriptor };
     }
 
+    resetRds(this.activeStream);
     this.activeStream.session.freqHz = freqHz;
     this.activeStream.session.label = label;
     this.activeStream.spectrum = null;
@@ -372,6 +401,7 @@ class HackRFService {
       this.activeStream.captureContext.descriptor = { ...this.activeStream.retuneDescriptorRollback };
     }
 
+    resetRds(this.activeStream);
     this.activeStream.session.phase = "running";
     this.activeStream.session.phaseSince = new Date().toISOString();
     this.activeStream.session.pendingFreqHz = null;
@@ -398,6 +428,14 @@ class HackRFService {
       ? readHackrfInfoSnapshot(observed, allowIdleProbe && !busy)
       : { observation: observed, info: null };
     const link = observation?.link ?? { state: "unknown" as const, speedMbps: null };
+    const stream = this.activeStream;
+    if (stream?.source === "native" && stream.rds) {
+      const disconnected = link.state === "disconnected";
+      if (stream.rds.disconnected !== disconnected) {
+        stream.rds.disconnected = disconnected;
+        resetRds(stream);
+      }
+    }
     const sampleRateHz = simulator || link.state === "disconnected" ? null
       : owner === "usb-test" ? USB_TEST_SAMPLE_RATE
         : activeStream ? AUDIO_SAMPLE_RATE_HZ : aisActive ? aisStatus?.sampleRate ?? null : adsbActive ? adsbStatus?.sampleRate ?? null : null;
@@ -469,6 +507,22 @@ class HackRFService {
     return this.stopAndWait();
   }
 
+  // RDS is transient live-FM data, separate from hardware, spectrum and capture snapshots.
+  getWfmRds(streamId: string, freqHz: number): FmRds | null {
+    const active = this.activeStream;
+    if (!active || active.session.id !== streamId || active.session.freqHz !== freqHz) return null;
+    return listeningRds(active)?.decoder.snapshot(freqHz, Date.now()) ?? null;
+  }
+
+  // A seek can start and end at the origin without ever issuing a native command.
+  suspendWfmRds(streamId: string | null, suspended: boolean): void {
+    const active = this.activeStream;
+    if (active?.source !== "native" || active.session.id !== streamId || !active.rds ||
+      active.rds.suspended === suspended) return;
+    active.rds.suspended = suspended;
+    resetRds(active);
+  }
+
   // An ACK on stderr confirms the tune, not the contents of the MP3 pipe.
   // SEEK holds PCM at the producer until the session accepts a destination.
   resumeWfmAudio(sessionId: string, freqHz: number): boolean {
@@ -479,6 +533,7 @@ class HackRFService {
     if (active.source === "simulator") return true;
     if (!active.hackrf.stdin?.writable) return false;
     active.hackrf.stdin.write(`LISTEN ${freqHz}\n`);
+    this.suspendWfmRds(sessionId, false);
     return true;
   }
 
@@ -541,12 +596,8 @@ class HackRFService {
       return true;
     }
 
-    if (this.activeStream.source === "native") {
-      const { hackrf } = this.activeStream;
-      if (!hackrf.stdin?.writable) return false;
-      const command = intent === "seek" && this.activeStream.session.demodMode === "wfm" ? "SEEK" : "FREQ";
-      hackrf.stdin.write(`${command} ${freqHz}\n`);
-    }
+    const stdin = this.activeStream.source === "native" ? this.activeStream.hackrf.stdin : null;
+    if (this.activeStream.source === "native" && !stdin?.writable) return false;
 
     this.activeStream.retuneDescriptorRollback = previousDescriptor;
     this.activeStream.pendingRetuneDescriptor = this.buildCaptureDescriptor(activityCapture, label, freqHz);
@@ -562,6 +613,14 @@ class HackRFService {
     this.activeStream.session.pendingLabel = label;
     this.activeStream.telemetry = null;
     this.activeStream.session.telemetry = null;
+    if (intent === "seek" && this.activeStream.source === "native" && this.activeStream.rds) {
+      this.activeStream.rds.suspended = true;
+    }
+    resetRds(this.activeStream);
+    if (stdin) {
+      const command = intent === "seek" && this.activeStream.session.demodMode === "wfm" ? "SEEK" : "FREQ";
+      stdin.write(`${command} ${freqHz}\n`);
+    }
 
     // Native FM reports RETUNED or RETUNE_FAILED. Silence is not an ACK:
     // keep the target until the matching line arrives, even after 450 ms.
@@ -603,7 +662,7 @@ class HackRFService {
     const observation = readUsbLink();
     const identity = captureDeviceIdentity(observation, getHackrfInfo(observation, true));
 
-    const sessionId = `stream-${Date.now()}`;
+    const sessionId = `stream-${randomUUID()}`;
     const captureContext = this.buildCaptureContext(sessionId, request, mode, identity);
     const morsePcmDir = request.onMorsePcm ? mkdtempSync(path.join(os.tmpdir(), "hackrf-morse-")) : null;
     const morsePcmPath = morsePcmDir ? path.join(morsePcmDir, "demod.pcm") : null;
@@ -671,13 +730,16 @@ class HackRFService {
     }
 
     hackrf.stdout.pipe(ffmpeg.stdin);
-    this.attachTelemetry(hackrf.stderr, sessionId);
 
     ffmpeg.stderr.setEncoding("utf8");
     ffmpeg.stderr.on("data", () => {});
 
     const activeStream: NativeActiveStream = {
       source: "native",
+      rds: mode === "wfm" ? {
+        decoder: new FmRdsDecoder(), epoch: 0, suspended: false,
+        disconnected: observation.link.state === "disconnected", stopping: false,
+      } : null,
       session,
       telemetry: null,
       spectrum: null,
@@ -691,6 +753,7 @@ class HackRFService {
       captureContext,
     };
     this.activeStream = activeStream;
+    this.attachTelemetry(hackrf.stderr, sessionId);
 
     if (morsePcmPath && request.onMorsePcm) {
       const consumePcm = () => {
@@ -739,6 +802,10 @@ class HackRFService {
         return;
       }
 
+      if (activeStream.rds) {
+        activeStream.rds.stopping = true;
+        resetRds(activeStream);
+      }
       hackrf.stdout?.unpipe(ffmpeg.stdin);
       try { ffmpeg.stdin?.end(); } catch { /* already gone */ }
       this.killProcess(ffmpeg);
@@ -974,13 +1041,34 @@ class HackRFService {
 
   private attachTelemetry(stderr: NodeJS.ReadableStream, sessionId: string): void {
     let buffer = "";
+    let bufferRdsEpoch: number | undefined;
+    const source = () => {
+      const active = this.activeStream;
+      return active?.source === "native" && active.session.id === sessionId && active.hackrf.stderr === stderr
+        ? active : null;
+    };
     stderr.setEncoding("utf8");
     stderr.on("data", (chunk: string) => {
+      const hadPartialLine = buffer.length !== 0;
       buffer += chunk;
       const lines = buffer.split(/\r?\n/);
       buffer = lines.pop() || "";
 
-      for (const line of lines) {
+      for (const [index, line] of lines.entries()) {
+        const group = RDS_RE.exec(line);
+        if (group || /^\s*RDS\b/.test(line)) {
+          if (!group) continue; // Malformed RDS must not fall through to ordinary telemetry.
+          const active = source();
+          const rds = active && listeningRds(active);
+          const freqHz = Number(group[1]);
+          // A partial line cannot span a control boundary, even if the tuner
+          // returns to its former frequency before the line is completed.
+          if (active && rds && freqHz >= FM_LOW && freqHz <= FM_HIGH && freqHz === active.session.freqHz &&
+            (!hadPartialLine || index !== 0 || bufferRdsEpoch === rds.epoch)) {
+            rds.decoder.ingest(group[2].split(",").map((word) => Number.parseInt(word, 16)), Date.now());
+          }
+          continue;
+        }
         const match = LEVEL_RE.exec(line);
         if (match && this.activeStream?.session.id === sessionId) {
           const telemetry = {
@@ -1045,6 +1133,7 @@ class HackRFService {
           this.completeRetuneFailure(sessionId);
         }
       }
+      if (!hadPartialLine || lines.length) bufferRdsEpoch = source()?.rds?.epoch;
     });
   }
 
@@ -1257,6 +1346,10 @@ class HackRFService {
     }
 
     const activeNative = this.activeStream;
+    if (activeNative.rds) {
+      activeNative.rds.stopping = true;
+      resetRds(activeNative);
+    }
     const { hackrf, ffmpeg, retuneTimer, captureContext } = activeNative;
     const sessionId = activeNative.session.id;
 

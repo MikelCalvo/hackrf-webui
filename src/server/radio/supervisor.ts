@@ -198,12 +198,19 @@ class RadioSupervisor {
     }
   }
 
+  private withLiveFmRds(snapshot: RadioSessionSnapshot): RadioSessionSnapshot {
+    if (snapshot.kind !== "fm") return snapshot;
+    const session = this.sessions.get(snapshot.id);
+    return session ? session.getSnapshot() : { ...snapshot, rds: null };
+  }
+
   listSessions(): RadioSessionSnapshot[] {
-    return this.store.list();
+    return this.store.list().map((snapshot) => this.withLiveFmRds(snapshot));
   }
 
   getSession(sessionId: string): RadioSessionSnapshot | null {
-    return this.store.get(sessionId);
+    const snapshot = this.store.get(sessionId);
+    return snapshot ? this.withLiveFmRds(snapshot) : null;
   }
 
   getManagedSession(sessionId: string): ManagedSession | null {
@@ -211,7 +218,8 @@ class RadioSupervisor {
   }
 
   findSessionByModule(module: RadioSessionModule): RadioSessionSnapshot | null {
-    return this.store.list().find((session) => session.module === module) ?? null;
+    const snapshot = this.store.list().find((session) => session.module === module);
+    return snapshot ? this.withLiveFmRds(snapshot) : null;
   }
 
   getManagedSessionByModule(module: RadioSessionModule): ManagedSession | null {
