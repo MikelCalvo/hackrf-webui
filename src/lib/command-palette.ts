@@ -21,6 +21,7 @@ export type PaletteTuneAction = { kind: "fm"; station: RadioSessionFmStation }
 export type PaletteAction = PaletteTuneAction
   | { kind: "navigate"; href: string }
   | { kind: "spectrum" }
+  | { kind: "library" }
   | { kind: "mute"; muted: boolean }
   | { kind: "stop" };
 export type PaletteEntry = {

@@ -2,6 +2,8 @@
 
 import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
+import { StationFavoriteButton } from "@/components/station-library";
+import { stationFromTune } from "@/lib/station-library";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -127,6 +129,7 @@ export function PmrModule(props: {
   const currentScanChannel = session?.mode === "scan"
     ? (session.pendingChannel ?? session.activeChannel)
     : null;
+  const selectedChannel = channels.find(({ id }) => id === selectedChannelId);
   const manualChannel = session?.mode === "manual"
     ? (session.pendingChannel ?? session.activeChannel)
     : null;
@@ -687,7 +690,10 @@ export function PmrModule(props: {
         </div>
 
         <div className="border-b border-white/8 px-5 py-4">
-          <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Manual</p>
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">Manual</p>
+            {selectedChannel && <StationFavoriteButton station={stationFromTune({ kind: "channel", module: "pmr", channel: selectedChannel })} />}
+          </div>
           {scannerState === "idle" && selectedChannelId ? (
             <button
               className={cx(

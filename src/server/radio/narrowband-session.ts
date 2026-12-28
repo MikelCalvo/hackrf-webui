@@ -11,6 +11,8 @@ import type {
 import { radioSessionChannelDeckSignature } from "@/lib/radio-session";
 import type { ActivityCaptureRequestMeta, HardwareStatus, SignalLevelTelemetry, StreamRequest } from "@/lib/types";
 import { createCaptureBoundActivityEvent } from "@/server/activity-events";
+import { stationFromTune } from "@/lib/station-library";
+import { recordConfirmedStation } from "@/server/station-library";
 import { hackrfService } from "@/server/hackrf";
 import type { RadioEventBus } from "@/server/radio/event-bus";
 import { AudioBroker } from "@/server/radio/audio-broker";
@@ -107,6 +109,7 @@ export class NarrowbandSession {
   private activeChannel: RadioSessionChannel | null = null;
 
   private pendingChannel: RadioSessionChannel | null = null;
+  private awaitingStartupSamples: RadioSessionChannel | null = null;
 
   private streamId: string | null = null;
 
@@ -557,6 +560,7 @@ export class NarrowbandSession {
     }
 
     this.pendingChannel = channel;
+    this.awaitingStartupSamples = null;
     this.activeChannel = forceRestart ? channel : this.activeChannel;
     this.state = forceRestart ? "starting" : "tuning";
     this.lastError = null;
@@ -620,12 +624,28 @@ export class NarrowbandSession {
       this.settleUntilMs = Date.now() + SCANNER_STARTUP_MS;
       this.dwellDeadlineAtMs =
         this.request.mode === "scan" ? this.settleUntilMs + (this.request.dwellTime * 1000) : null;
+      this.awaitingStartupSamples = this.request.mode === "manual" ? channel : null;
+      this.recordStartupOnSamples(hardware.activeStream);
       this.publishSnapshot(`${streamLabel(channel)} is settling.`, true);
       this.drainAudioStream(stream, this.readerSeq);
     } catch (error) {
       this.handleUnexpectedFailure(
         error instanceof Error ? error.message : `Could not start ${this.config.label} server-side stream.`,
       );
+    }
+  }
+
+  private recordStartupOnSamples(stream: HardwareStatus["activeStream"]) {
+    const channel = this.awaitingStartupSamples;
+    if (!channel || !stream?.telemetry || stream.id !== this.streamId || !resolveRunningChannel([channel], stream, this.config.demodMode)) return;
+    this.awaitingStartupSamples = null;
+    this.recordManualTune(channel, stream);
+  }
+
+  private recordManualTune(channel: RadioSessionChannel, stream: HardwareStatus["activeStream"]) {
+    if (this.request.mode === "manual" && stream?.id === this.streamId &&
+      resolveRunningChannel([channel], stream, this.config.demodMode)) {
+      recordConfirmedStation(stationFromTune({ kind: "channel", module: this.request.module, channel }));
     }
   }
 
@@ -801,6 +821,7 @@ export class NarrowbandSession {
         this.request.mode === "scan" ? this.settleUntilMs + (this.request.dwellTime * 1000) : null;
       this.confirmedActivePolls = 0;
       this.peakWindow = createActivityWindowMetrics();
+      this.recordManualTune(this.activeChannel, activeStream);
       this.publishSnapshot(`${streamLabel(this.activeChannel)} retuned and settling.`, true);
       return;
     }
@@ -814,6 +835,7 @@ export class NarrowbandSession {
       return;
     }
 
+    this.recordStartupOnSamples(activeStream);
     if (this.state === "settling" && this.settleUntilMs && nowMs >= this.settleUntilMs) {
       this.state = "monitoring";
       this.publishSnapshot(`${streamLabel(activeChannel)} is monitoring.`, true);

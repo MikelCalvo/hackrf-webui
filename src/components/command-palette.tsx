@@ -8,6 +8,9 @@ import {
 import { CLS_INPUT, cx } from "@/components/module-ui";
 import { useReceiver } from "@/components/receiver";
 import { UsbStatusIndicator } from "@/components/usb-status";
+import {
+  StationFavoriteButton, StationLibraryDialog, StationLibraryFeedback, StationLibraryTrigger, useLibraryData, useShowStationLibrary,
+} from "@/components/station-library";
 import { apiFetch } from "@/lib/api-client";
 import {
   buildPaletteTuneRequest, capturePaletteHref, DEFAULT_PALETTE_CONTROLS, FM_PRESETS_STORAGE_KEY,
@@ -18,6 +21,7 @@ import {
 import { readStoredAppLocation, resolveAppLocation } from "@/lib/location";
 import { CHANNEL_PRESETS, savedPresetToChannel, type SavedChannelPreset } from "@/lib/narrowband";
 import type { AudioControls } from "@/lib/radio";
+import { libraryPaletteEntry, stationFromReceiver, stationFromTune, stationKey } from "@/lib/station-library";
 import type { FmStation, ResolvedAppLocation } from "@/lib/types";
 
 type PaletteScope = { country: string | null; controls: AudioControls; location: ResolvedAppLocation };
@@ -54,9 +58,13 @@ export function usePaletteSpectrumOpen(module: string, open: () => void) {
 
 export function CommandPaletteTrigger() {
   const palette = useContext(PaletteContext);
+  const receiver = useReceiver();
+  const current = receiver.offline ? null : stationFromReceiver(receiver.session);
   return (
     <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
       <UsbStatusIndicator />
+      <StationLibraryTrigger />
+      {current && <StationFavoriteButton station={current} current />}
       <button
         aria-label="Open command palette" aria-haspopup="dialog" aria-expanded={palette?.open ?? false}
         aria-controls={PALETTE_ID} aria-keyshortcuts="Control+K Meta+K"
@@ -118,12 +126,15 @@ function remoteEntries(payload: PaletteSearchResponse): PaletteEntry[] {
 
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const receiver = useReceiver();
+  const { favorites, folders, recents } = useLibraryData();
+  const showLibrary = useShowStationLibrary();
   const pathname = usePathname();
   const router = useRouter();
   const scopeRef = useRef<PaletteScope | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const favoriteRow = useRef<HTMLDivElement>(null);
   const focusBefore = useRef<HTMLElement | null>(null);
   const busy = useRef(false);
   const [ready, setReady] = useState(false);
@@ -160,7 +171,7 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     setFailure("");
     dialog.showModal();
     setOpen(true);
-  }, []);
+  }, [setFailure]);
   useEffect(() => {
     const onShortcut = (event: globalThis.KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
@@ -206,32 +217,52 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     const spectrumModule = spectrumModuleForPath(pathname);
     const commands: PaletteEntry[] = [
       { id: "spectrum", label: "Open spectrum", detail: `${spectrumModule.toUpperCase()} · Spectrum dock`, action: { kind: "spectrum" } },
+      { id: "library", label: "Open station library", detail: "Favorites and recent tunes", action: { kind: "library" } },
     ];
     if (sessionId) {
       commands.push({ id: "stop", label: "Stop receiver", detail: "End the current session", action: { kind: "stop" } });
       if (audible) commands.push({ id: "mute", label: receiver.muted ? "Unmute receiver" : "Mute receiver", detail: "Receiver audio", action: { kind: "mute", muted: !receiver.muted } });
     }
     commands.push(...PALETTE_NAVIGATION);
-    if (!term) return commands;
-    const local = matchPaletteEntries([...commands, ...presets, ...CHANNELS], term);
+    const starred = favorites.map((station) => libraryPaletteEntry(station, "Favorite",
+      `${station.notes} ${folders.find(({ id }) => id === station.folderId)?.name ?? ""}`));
+    const favoriteKeys = new Set(favorites.map(stationKey));
+    const recent = recents.filter((station) => !favoriteKeys.has(stationKey(station))).map((station) => libraryPaletteEntry(station, "Recent"));
+    if (!term) return [...commands, ...starred.slice(0, 4), ...recent.slice(0, 4)];
+    const local = matchPaletteEntries([...commands, ...starred, ...recent, ...presets, ...CHANNELS], term);
     const freqMhz = parsePaletteFmFrequency(term);
     if (freqMhz !== null) {
       const station = { id: `palette-fm-${Math.round(freqMhz * 1e6)}`, name: `FM ${freqMhz} MHz`, freqMhz };
       local.unshift({ id: "manual-fm", label: `Tune ${freqMhz} MHz`, detail: "FM · Manual frequency", action: { kind: "fm", station } });
     }
-    return [...local, ...(remote?.query === term ? remote.entries : [])];
-  }, [audible, pathname, presets, receiver.muted, remote, sessionId, term]);
+    const matches = [...local, ...(remote?.query === term ? remote.entries : [])];
+    const keyOf = ({ action }: PaletteEntry) => action.kind === "fm" || action.kind === "channel" ? stationKey(stationFromTune(action)) : null;
+    const seen = new Set<string>();
+    // Keep saved stations and browser presets distinct; omit a recent alias when the same
+    // channel is already in these results. Recent-only names still remain searchable.
+    for (const entry of matches) {
+      if (entry.id.startsWith("Recent:") || entry.id === "manual-fm") continue;
+      const key = keyOf(entry);
+      if (key) seen.add(key);
+    }
+    return matches.filter((entry) => {
+      const key = keyOf(entry);
+      return !entry.id.startsWith("Recent:") || !key || !seen.has(key);
+    });
+  }, [audible, favorites, folders, pathname, presets, receiver.muted, recents, remote, sessionId, term]);
   const selected = entries.find((entry) => entry.id === selection) ?? entries[0];
+  const selectedStation = selected?.action.kind === "fm" || selected?.action.kind === "channel" ? stationFromTune(selected.action) : null;
   const selectedIndex = selected ? entries.indexOf(selected) : -1;
   const activeOption = selectedIndex < 0 ? undefined : `${SEARCH_RESULTS}-${selectedIndex}`;
   useEffect(() => {
     if (open && activeOption) document.getElementById(activeOption)?.scrollIntoView({ block: "nearest" });
   }, [open, activeOption]);
 
-  async function execute(action: PaletteAction) {
+  async function execute(action: PaletteAction, fromLibrary?: { restore: HTMLElement | null }) {
     if (busy.current) return;
-    const returnFocus = focusBefore.current;
-    dismiss();
+    const returnFocus = fromLibrary ? fromLibrary.restore : focusBefore.current;
+    if (!fromLibrary) dismiss();
+    if (action.kind === "library") return showLibrary?.();
     if (action.kind === "navigate") return router.push(action.href);
     if (action.kind === "spectrum") {
       const target = spectrumModuleForPath(pathname);
@@ -278,8 +309,10 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       dismiss();
     } else if (event.key === "Tab") {
       event.preventDefault();
-      if (document.activeElement === inputRef.current) closeRef.current?.focus();
-      else inputRef.current?.focus();
+      const star = favoriteRow.current?.querySelector("button:not(:disabled)");
+      const stops = [inputRef.current, closeRef.current, star].filter((node): node is HTMLElement => node instanceof HTMLElement);
+      const current = stops.indexOf(document.activeElement as HTMLElement);
+      stops[(current + (event.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
     } else if (event.target === inputRef.current && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       if (entries.length) {
@@ -319,12 +352,17 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
             {entries.map((entry, index) => (
               <div key={entry.id} id={`${SEARCH_RESULTS}-${index}`} role="option" aria-selected={entry === selected}
                 className={cx("min-h-11 cursor-pointer rounded-lg border px-3 py-1.5 text-sm hover:bg-white/[0.06]", entry === selected ? "border-[var(--accent)]/35 bg-[var(--accent)]/10" : "border-transparent")}
+                onPointerMove={(event) => { if (event.pointerType === "mouse") setSelection(entry.id); }}
                 onClick={() => void execute(entry.action)}>
                 <span className="block break-words font-medium">{entry.label}</span>
                 <span className="block break-words font-mono text-[11px] text-[var(--muted-strong)]">{entry.detail}</span>
               </div>
             ))}
           </div>
+          {selectedStation && <div ref={favoriteRow} className="flex shrink-0 items-center gap-2 border-t border-white/8 px-3 py-1.5">
+            <StationFavoriteButton station={selectedStation} />
+            <span className="min-w-0 break-words text-xs text-[var(--muted-strong)]">Favorite · {selectedStation.label}</span>
+          </div>}
           {searching || !entries.length || (remote?.query === term && remote.failed) ? (
             <p role="status" className="shrink-0 border-t border-white/8 px-4 py-2 text-xs text-[var(--muted-strong)]">
               {searching ? "Searching local stations and captures…" : remote?.query === term && remote.failed ? "Local catalog or capture search unavailable." : "No matching commands."}
@@ -332,6 +370,8 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
           ) : null}
         </>}
       </dialog>
+      <StationLibraryDialog onTune={(action, restore) => { void execute(action, { restore }); }} />
+      <StationLibraryFeedback />
       {failure ? <div role="alert" className="fixed bottom-4 right-4 z-50 flex max-w-[90vw] gap-3 rounded-lg bg-rose-950 p-3 text-sm text-rose-100">
         {failure}<button type="button" className="underline" onClick={() => setFailure("")}>Dismiss</button>
       </div> : null}

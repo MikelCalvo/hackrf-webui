@@ -20,7 +20,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 const first = { id: "first", name: "First", freqMhz: 99.9 };
 const next = { id: "next", name: "Next", freqMhz: 100.5 };
 
-async function simulatedFm(t: TestContext) {
+async function simulatedFm(t: TestContext, beforeStart?: (service: typeof import("@/server/hackrf").hackrfService) => Promise<void>) {
   // Allow the server modules in Node without loading a real device or capture store.
   const loader = Module as typeof Module & { _load: (id: string, parent: unknown, main: boolean) => unknown };
   const load = loader._load;
@@ -36,6 +36,7 @@ async function simulatedFm(t: TestContext) {
     controls: { lna: 16, vga: 12, audioGain: 2 } }, new RadioSessionStore(), events);
   const stderr = new PassThrough();
   t.after(async () => { stderr.destroy(); await fm.stop(); });
+  await beforeStart?.(hackrfService);
   await fm.start();
   const current = () => {
     const snapshot = fm.getSnapshot();
@@ -84,6 +85,56 @@ test("rejected FM retune restores playback on the same stream and allows the sam
   assert.equal(current().pendingStation, null);
   assert.equal(current().streamId, streamId);
   assert.equal(errors.length, 1);
+});
+
+test("recent FM writes follow native confirmation and skip every seek ID including the same-Hz final tune", async (t) => {
+  const { fm, current, reject, confirm } = await simulatedFm(t, async () => {
+    const { sqliteDb } = await import("@/server/db/client");
+    const table = sqliteDb.prepare("SELECT name FROM sqlite_master WHERE name = 'station_recents'").get();
+    assert.ok(table, "recent tune storage is missing");
+    sqliteDb.exec("DELETE FROM station_recents");
+  });
+  const { sqliteDb } = await import("@/server/db/client");
+  const recents = () => sqliteDb.prepare("SELECT source_id AS id FROM station_recents ORDER BY sequence DESC").all().map((row) => (row as { id: string }).id);
+  assert.deepEqual(recents(), [first.id]);
+  await fm.update({ station: next });
+  assert.deepEqual(recents(), [first.id]);
+  reject(next.freqMhz);
+  t.mock.timers.tick(300);
+  assert.deepEqual(recents(), [first.id]);
+  for (const id of ["seek:sample-987", "seek:any-prefix-suffix"]) {
+    await fm.update({ station: { ...next, id, name: "Probe" } });
+    confirm(next.freqMhz);
+    t.mock.timers.tick(300);
+    assert.equal(current().activeStation?.id, id);
+    assert.deepEqual(recents(), [first.id]);
+  }
+  await fm.update({ station: next });
+  confirm(next.freqMhz);
+  t.mock.timers.tick(300);
+  assert.deepEqual(recents(), [next.id, first.id]);
+  t.mock.timers.tick(1500);
+  assert.deepEqual(recents(), [next.id, first.id]);
+});
+
+test("FM startup without received samples never enters recents until telemetry confirms it", async (t) => {
+  let samples = false;
+  const { current } = await simulatedFm(t, async (service) => {
+    const { sqliteDb } = await import("@/server/db/client");
+    sqliteDb.exec("DELETE FROM station_recents");
+    const original = service.getStatus.bind(service);
+    t.mock.method(service, "getStatus", () => {
+      const status = original();
+      return !samples && status.activeStream ? { ...status, activeStream: { ...status.activeStream, telemetry: null } } : status;
+    });
+  });
+  const { sqliteDb } = await import("@/server/db/client");
+  const rows = () => sqliteDb.prepare("SELECT source_id AS id FROM station_recents").all();
+  assert.equal(current().state, "active");
+  assert.deepEqual(rows(), []);
+  samples = true;
+  t.mock.timers.tick(300);
+  assert.deepEqual(rows(), [{ id: first.id }]);
 });
 
 test("identical FM retry before the next telemetry poll reaches the receiver", async (t) => {

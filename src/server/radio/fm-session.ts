@@ -9,6 +9,8 @@ import type {
 } from "@/lib/radio-session";
 import { findFmSignal } from "@/lib/reception-quality";
 import type { SpectrumFrame, StreamSessionSnapshot } from "@/lib/types";
+import { stationFromTune } from "@/lib/station-library";
+import { recordConfirmedStation } from "@/server/station-library";
 import { hackrfService } from "@/server/hackrf";
 import { AudioBroker } from "@/server/radio/audio-broker";
 import type { RadioEventBus } from "@/server/radio/event-bus";
@@ -71,6 +73,7 @@ export class FmSession {
   private activeStation: RadioSessionFmStation | null = null;
 
   private pendingStation: RadioSessionFmStation | null = null;
+  private awaitingStartupSamples: RadioSessionFmStation | null = null;
 
   private retuneStartedAt: number | null = null;
 
@@ -190,6 +193,7 @@ export class FmSession {
     this.state = "stopped";
     this.streamId = null;
     this.pendingStation = null;
+    this.awaitingStartupSamples = null;
     this.activeStation = null;
     this.telemetry = null;
     this.spectrum = null;
@@ -271,6 +275,15 @@ export class FmSession {
     );
   }
 
+  private recordStartupOnSamples(stream: StreamSessionSnapshot | null): void {
+    const station = this.awaitingStartupSamples;
+    // Native startup sets phase=running when it spawns the pipeline, before it has received any samples.
+    if (!station || !stream?.telemetry || stream.id !== this.streamId || stream.phase !== "running" ||
+      stream.pendingFreqHz !== null || stream.demodMode !== "wfm" || stream.freqHz !== Math.round(station.freqMhz * 1_000_000)) return;
+    this.awaitingStartupSamples = null;
+    recordConfirmedStation(stationFromTune({ kind: "fm", station }));
+  }
+
   private async startStation(station: RadioSessionFmStation, forceRestart: boolean): Promise<void> {
     if (this.stopped) {
       return;
@@ -281,6 +294,7 @@ export class FmSession {
     this.telemetry = null;
     this.retuneStartedAt = null;
     this.pendingStation = station;
+    this.awaitingStartupSamples = null;
     this.activeStation = forceRestart ? station : this.activeStation;
     this.state = forceRestart ? "starting" : "tuning";
     this.publishSnapshot(this.buildMessage(station));
@@ -326,6 +340,8 @@ export class FmSession {
       this.pendingStation = null;
       this.activeStation = station;
       this.state = "active";
+      this.awaitingStartupSamples = station;
+      this.recordStartupOnSamples(hardware.activeStream);
       this.publishSnapshot(this.buildMessage(station));
       void this.drainAudioStream(stream, this.readerSeq);
     } catch (error) {
@@ -438,7 +454,10 @@ export class FmSession {
       if (this.search?.stage === "measure") {
         this.search.windowStart = Date.now();
         this.search.frames = [];
-      } else if (this.search) {
+      } else {
+        if (this.search?.stage !== "restore") {
+          recordConfirmedStation(stationFromTune({ kind: "fm", station: target }));
+        }
         this.search = null;
       }
       this.publishSnapshot(this.buildMessage(target));
@@ -511,6 +530,7 @@ export class FmSession {
       this.state = "active";
     }
 
+    this.recordStartupOnSamples(activeStream);
     if (this.search && this.state === "active") {
       this.measureWindow();
       if (this.pendingStation || !this.search) return;

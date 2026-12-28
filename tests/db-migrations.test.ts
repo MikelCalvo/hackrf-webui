@@ -50,6 +50,9 @@ test("db:migrate initializes the schema and is idempotent on a fresh database", 
           "capture_tags",
           "capture_transcripts",
           "scan_runs",
+          "station_folders",
+          "station_favorites",
+          "station_recents",
         ].every((name) => tableNames.includes(name)),
         true,
       );
@@ -57,7 +60,7 @@ test("db:migrate initializes the schema and is idempotent on a fresh database", 
       const migrationCount = sqlite
         .prepare("SELECT COUNT(*) AS count FROM __app_migrations")
         .get() as { count: number };
-      assert.equal(migrationCount.count, 7);
+      assert.equal(migrationCount.count, 8);
     } finally {
       sqlite.close();
     }

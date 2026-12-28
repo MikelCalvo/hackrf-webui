@@ -4,6 +4,8 @@ import { CommandPaletteTrigger, useCommandPaletteScope } from "@/components/comm
 import { DEFAULT_PALETTE_CONTROLS, FM_PRESETS_STORAGE_KEY } from "@/lib/command-palette";
 import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
+import { StationFavoriteButton } from "@/components/station-library";
+import { stationFromTune } from "@/lib/station-library";
 
 import { parseFrequencyMhz } from "@/lib/frequency-input";
 
@@ -2145,7 +2147,8 @@ export function Dashboard({
                     </p>
                   ) : null}
 
-                  <div className="mt-3 flex flex-wrap gap-1.5">
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    <StationFavoriteButton station={stationFromTune({ kind: "fm", station: selected })} />
                     <span
                       className={cx(
                         "rounded-sm border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.12em]",

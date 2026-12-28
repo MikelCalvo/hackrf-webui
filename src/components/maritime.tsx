@@ -2,6 +2,8 @@
 
 import { RadioWorkspace, RadioWorkspaceMain, RadioWorkspacePanel } from "@/components/radio-workspace";
 import { RadioIcon } from "@/components/radio-icon";
+import { StationFavoriteButton } from "@/components/station-library";
+import { stationFromTune } from "@/lib/station-library";
 
 import { parseFrequencyMhz } from "@/lib/frequency-input";
 
@@ -1108,12 +1110,15 @@ export function MaritimeModule({
 
           {selectedChannel ? (
             <div className="space-y-3 px-4 py-3">
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">{selectedChannel.label}</p>
-                <p className="mt-1 font-mono text-3xl font-bold tabular-nums text-[var(--foreground)]">
-                  {formatMaritimeFrequency(selectedChannel.freqMhz)}
-                  <span className="ml-1 text-sm font-normal text-[var(--muted)]">MHz</span>
-                </p>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="break-words font-mono text-[10px] uppercase tracking-[0.18em] text-[var(--muted)]">{selectedChannel.label}</p>
+                  <p className="mt-1 font-mono text-3xl font-bold tabular-nums text-[var(--foreground)]">
+                    {formatMaritimeFrequency(selectedChannel.freqMhz)}
+                    <span className="ml-1 text-sm font-normal text-[var(--muted)]">MHz</span>
+                  </p>
+                </div>
+                <StationFavoriteButton station={stationFromTune({ kind: "channel", module: "maritime", channel: selectedChannel })} />
               </div>
 
               <div className="flex flex-wrap gap-1.5">
