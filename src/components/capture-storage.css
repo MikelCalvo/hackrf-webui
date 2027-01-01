@@ -93,6 +93,7 @@
 .capture-storage .cs-row + .cs-row { border-top: 1px solid var(--cs-line); }
 .capture-storage .cs-row:has(input:checked) { background: #123048; }
 .capture-storage .cs-check { display: grid; place-items: center; min-width: 2.75rem; min-height: 2.75rem; cursor: pointer; }
+.capture-storage .cs-check:has(input:disabled) { cursor: not-allowed; }
 .capture-storage .cs-check input { width: 1.1rem; height: 1.1rem; accent-color: var(--cs-cyan); cursor: inherit; }
 .capture-storage .cs-identity strong { font-weight: 670; }
 .capture-storage .cs-identity strong span { font-weight: 500; }
