@@ -610,6 +610,18 @@ test("RDS read expires after six seconds even between snapshot events", async (t
   assert.equal(pollRds(events), null);
 });
 
+test("a passive System Status read cannot be the observer that resets a native decoder", async (t) => {
+  const { write, tick, current, radioSupervisor } = await setup(t);
+  write(group().repeat(2));
+  tick();
+  assert.equal(rdsOf(current())?.pi, "E123");
+  disconnected = true;
+  assert.equal(radioSupervisor.readHardware().usbLink?.state, "disconnected");
+  assert.equal(rdsOf(current())?.pi, "E123", "reading the dashboard must not reset RDS");
+  tick();
+  assert.equal(rdsOf(current()), null, "the owning receiver still applies USB loss");
+});
+
 test("USB loss clears RDS without waiting for the child to close", async (t) => {
   const { write, tick, current } = await setup(t);
   write(group().repeat(2));

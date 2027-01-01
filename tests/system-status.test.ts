@@ -142,6 +142,20 @@ test("status GET protects telemetry, counts real connections, reads scoped event
     assert.equal((await read()).clients, 0);
     assert.ok(first.ok);
     assert.equal(radioSupervisor.listSessions()[0].id, session.id);
+    const subscriber = new AbortController();
+    const client = await events(req("127.0.0.1", subscriber.signal), { params: Promise.resolve({ sessionId: session.id }) });
+    const reader = client.body!.getReader();
+    try {
+      assert.equal((await reader.read()).done, false);
+      assert.equal((await read()).clients, 1);
+      await radioSupervisor.stopSession(session.id);
+      const completed = await Promise.race([
+        (async () => { while (!(await reader.read()).done) { /* drain final snapshots */ } return true; })(),
+        new Promise(resolve => setTimeout(() => resolve(false), 350)),
+      ]);
+      assert.equal(completed, true, "stopping from another client must close this stream, not just hide its count");
+      assert.equal((await read()).clients, 0);
+    } finally { subscriber.abort(); }
   } finally {
     abort.abort();
     await radioSupervisor.stopSession(session.id);

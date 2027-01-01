@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import fs, { constants } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { access, cp, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import Module from "node:module";
 import os from "node:os";
@@ -512,4 +513,81 @@ test("export aborts before the TAR trailer if recording bytes change while the c
   await writeFile(file, changed);
   await assert.rejects(async () => { while (!(await reader.read()).done) { /* drain */ } }, /could not be exported/);
   assert.ok(captureExists(id));
+});
+
+test("protected legacy directory aliases prevent staged cleanup and module Clear from deleting the target", async () => {
+  const id = "target-original";
+  const file = await capture(id, { module: "maritime" });
+  const ticket = await preview(id);
+  const owner = "alias-owner";
+  record(owner);
+  const alias = relative(owner);
+  fileRow(owner, alias);
+  const reference = path.join(root, alias);
+  await symlink(path.relative(path.dirname(path.dirname(reference)), path.dirname(file)), path.dirname(reference), "dir");
+  assert.equal((await post({ action: "protect", ids: [owner], protected: true })).status, 200);
+  assert.deepEqual(await readFile(reference), wav);
+  assert.equal((await remove([id], ticket.ticket)).status, 409);
+  assert.equal((await post({ action: "preview", ids: [id] })).status, 409);
+  assert.equal((await legacy("maritime")).status, 409);
+  assert.equal(captureExists(id), true);
+  assert.deepEqual(await readFile(reference), wav);
+});
+
+test("a volume with no hard links cannot strand originals on SQLite refusal", async (t) => {
+  const id = "no-hardlinks";
+  const file = await capture(id);
+  const saved = await preview(id);
+  db.exec(`CREATE TRIGGER reject_nolink BEFORE DELETE ON capture_sessions
+    WHEN OLD.id = 'no-hardlinks' BEGIN SELECT RAISE(ABORT, 'fixture trigger'); END`);
+  const noLinks = t.mock.method(fs, "linkSync", () => { throw Object.assign(new Error("No hard links"), { code: "EOPNOTSUPP" }); });
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await remove([id], saved.ticket)).status, 409);
+    assert.ok(noLinks.mock.callCount() > 0);
+    assert.ok(captureExists(id));
+    assert.deepEqual(await readFile(file), wav);
+    assert.deepEqual(await readdir(path.dirname(file)), [path.basename(file)]);
+  } finally {
+    noLinks.mock.restore();
+    syncBuiltinESMExports();
+    db.exec("DROP TRIGGER reject_nolink");
+  }
+});
+
+test("a complete IQ recording above 64 MiB with a valid digest is exportable; mismatch still blocks", async () => {
+  const id = "morse-digest";
+  const rel = relative(id, "cs8", "morse");
+  const name = await store(rel, iq);
+  const size = 80 * 1024 ** 2;
+  await truncate(name, size);
+  record(id, { module: "morse" });
+  fileRow(id, rel, size, "raw_iq", "cs8");
+  const hash = createHash("sha256");
+  for await (const chunk of fs.createReadStream(name)) hash.update(chunk);
+  const setHash = db.prepare("UPDATE capture_files SET sha256=? WHERE capture_session_id=?");
+  setHash.run(hash.digest("hex"), id);
+  const response = await post({ action: "export", ids: [id] });
+  assert.equal(response.status, 200);
+  const reader = response.body!.getReader();
+  let received = 0;
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) break;
+    received += part.value.length;
+  }
+  assert.ok(received > size);
+  setHash.run("0".repeat(64), id);
+  assert.equal((await post({ action: "export", ids: [id] })).status, 409);
+});
+
+test("whole-volume usage excludes reserved free blocks without counting them as recordable", async () => {
+  const { capacity } = await import("@/server/capture-storage-fs");
+  const { statfs } = await import("node:fs/promises");
+  await mkdir(root, { recursive: true });
+  const stats = await statfs(root, { bigint: true });
+  const usage = await capacity(root);
+  assert.ok(usage.usedBytes != null);
+  assert.ok(Math.abs(usage.usedBytes - Number((stats.blocks - stats.bfree) * stats.bsize)) < 128 * 1024 ** 2);
+  assert.ok(Math.abs(usage.freeBytes! - Number(stats.bavail * stats.bsize)) < 128 * 1024 ** 2);
 });

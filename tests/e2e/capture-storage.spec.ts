@@ -70,7 +70,7 @@ function archive(ids: string[]) {
 async function fixture(page: Page, initial = baseCaptures(), baseURL?: string) {
   const state = {
     captures: initial,
-    summary: { sampledAt, totalBytes: 64 * gib, freeBytes: 6 * gib, writable: true, partial: false } as Pick<CaptureStorage, "sampledAt" | "totalBytes" | "freeBytes" | "writable" | "partial">,
+    summary: { sampledAt, totalBytes: 64 * gib, usedBytes: 56 * gib, freeBytes: 6 * gib, writable: true, partial: false } as Pick<CaptureStorage, "sampledAt" | "totalBytes" | "usedBytes" | "freeBytes" | "writable" | "partial">,
     gets: [] as string[], posts: [] as StorageAction[], httpError: false, deleteConflict: false, exportTooBig: false,
     holdNextGet: undefined as Promise<void> | undefined,
   };
@@ -148,6 +148,8 @@ test("summarizes storage, estimates duration and remembers the low-space thresho
   const panel = panelFor(page);
   await expect(panel.getByText("6 GiB", { exact: true })).toBeVisible();
   await expect(panel.getByText("64 GiB", { exact: true })).toBeVisible();
+  // 2 GiB reserved for root count as free blocks, but not as recording capacity.
+  await expect(panel.getByText("87.5% used · whole volume", { exact: true })).toBeVisible();
   await noOverflow(page);
   await expect(panel.getByText("17.9 h", { exact: true })).toBeVisible();
   await expect(panel.getByText("0.44 h", { exact: true })).toBeVisible();
@@ -186,7 +188,7 @@ test("survives denied preference storage and distinguishes missing, read-only, p
     };
   }, thresholdKey);
   const state = await fixture(page, [], baseURL);
-  Object.assign(state.summary, { totalBytes: null, freeBytes: null, partial: true, writable: false });
+  Object.assign(state.summary, { totalBytes: null, usedBytes: null, freeBytes: null, partial: true, writable: false });
   state.httpError = true;
   await open(page);
   const panel = panelFor(page);
