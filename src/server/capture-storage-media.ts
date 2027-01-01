@@ -33,8 +33,8 @@ function fileLocation(session: Session, row: CaptureFile) {
   return { ext, leaf, parent: path.join(captureRoot, ...parts.slice(0, -1)) };
 }
 
-export async function inspect(session: Session, rows: CaptureFile[], links: ReadonlyMap<string, ReadonlySet<string>> | null,
-  verifyDigest = false): Promise<Inspection> {
+export async function inspect(session: Session, rows: CaptureFile[],
+  links: ReadonlyMap<string, ReadonlySet<string>> | null): Promise<Inspection> {
   const result: Inspection = { issue: rows.length ? null : "incomplete", media: [], linked: links === null };
   if (rows.length > 2) return { ...result, issue: "unsafe" };
   const paths = new Set(rows.map(({ relative_path }) => relative_path));
@@ -59,27 +59,14 @@ export async function inspect(session: Session, rows: CaptureFile[], links: Read
           const size = Number(stats.size);
           if (!regularMedia(stats)) { setIssue("unsafe"); continue; }
           if (row.byte_size !== size || size < (ext === "wav" ? 46 : 2) || size % 2 !== 0) setIssue("incomplete");
-          if (ext === "wav" && size >= 44) {
+          if (row.sha256 !== null && !/^[\da-f]{64}$/i.test(row.sha256)) setIssue("unsafe");
+          if (ext === "wav" && size >= 44 && !result.issue) {
             const header = Buffer.alloc(44);
             const { bytesRead } = await handle.read(header, 0, 44, 0);
             // Fixed header written by hackrf_audio_stream; other layouts aren't trusted for deletion.
             if (bytesRead !== 44 || header.toString("ascii", 0, 4) !== "RIFF" || header.toString("ascii", 8, 16) !== "WAVEfmt "
               || header.readUInt32LE(4) !== size - 8 || header.readUInt32LE(16) !== 16 || header.readUInt16LE(20) !== 1
               || header.toString("ascii", 36, 40) !== "data" || header.readUInt32LE(40) !== size - 44) setIssue("incomplete");
-          }
-          if (verifyDigest && row.sha256 !== null) {
-            if (!/^[\da-f]{64}$/i.test(row.sha256)) setIssue("unsafe");
-            else {
-              const hash = createHash("sha256");
-              const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, size));
-              for (let offset = 0; offset < size;) {
-                const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - offset), offset);
-                if (!bytesRead) { setIssue("unsafe"); break; }
-                hash.update(chunk.subarray(0, bytesRead));
-                offset += bytesRead;
-              }
-              if (hash.digest("hex") !== row.sha256.toLowerCase()) setIssue("unsafe");
-            }
           }
           const identity = fileIdentity(stats);
           if (fileIdentity(await lstat(fdPath(directory.fd, leaf), { bigint: true })) !== identity) {
@@ -107,6 +94,45 @@ export async function inspect(session: Session, rows: CaptureFile[], links: Read
   const stems = new Set(result.media.map(({ parent, leaf }) => `${parent}/${leaf.slice(0, leaf.lastIndexOf("."))}`));
   if (stems.size > 1) setIssue("unsafe");
   return result;
+}
+
+// Only files with a persisted digest require a payload scan during cleanup.
+// Account for the whole request using descriptor sizes, never SQLite estimates.
+const MAX_DIGEST_BYTES = 512 * 1024 * 1024;
+export const digestLimitMessage = "Checksum verification exceeds 512 MiB. Select a smaller batch in System Status.";
+export function overDigestLimit(media: Media[]): boolean {
+  return media.reduce((bytes, file) => bytes + (file.row.sha256 === null ? 0 : file.size), 0) > MAX_DIGEST_BYTES;
+}
+
+export class DigestLimitExceeded extends Error {}
+
+export async function verifyDigests(media: Media[]) {
+  if (overDigestLimit(media)) throw new DigestLimitExceeded();
+  for (const file of media) {
+    const expected = file.row.sha256;
+    if (expected === null) continue;
+    const directory = await anchoredDir(file.parent);
+    try {
+      if (directoryIdentity(await directory.stat({ bigint: true })) !== file.directory) return false;
+      const handle = await openMedia(directory, file.leaf);
+      try {
+        // Reopening must not turn a replacement or growing recording into a larger read.
+        const stats = await handle.stat({ bigint: true });
+        if (!regularMedia(stats) || fileIdentity(stats) !== file.identity) return false;
+        const hash = createHash("sha256");
+        const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, file.size));
+        for (let offset = 0; offset < file.size;) {
+          const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, file.size - offset), offset);
+          if (!bytesRead) return false;
+          hash.update(chunk.subarray(0, bytesRead));
+          offset += bytesRead;
+        }
+        if (hash.digest("hex") !== expected.toLowerCase()
+          || fileIdentity(await lstat(fdPath(directory.fd, file.leaf), { bigint: true })) !== file.identity) return false;
+      } finally { await handle.close(); }
+    } finally { await directory.close(); }
+  }
+  return true;
 }
 
 export function blockedReason(session: Session, checked: Inspection, activeStream: string | null): string | null {

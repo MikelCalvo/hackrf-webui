@@ -10,7 +10,7 @@ import { CleanupConflict, stagedDelete } from "@/server/capture-storage-cleanup"
 import { deleteRows, files, fingerprint, hasExclusiveOwner, isModule, links, MAX_CAPTURES, modules, sessions, setProtection } from "@/server/capture-storage-db";
 import type { CaptureFile, Session } from "@/server/capture-storage-db";
 import { capacity, captureRoot, databaseUsage, scanTree } from "@/server/capture-storage-fs";
-import { blockedReason, inspect, writing } from "@/server/capture-storage-media";
+import { blockedReason, DigestLimitExceeded, digestLimitMessage, inspect, overDigestLimit, verifyDigests, writing } from "@/server/capture-storage-media";
 import type { Inspection, Media } from "@/server/capture-storage-media";
 import { ArchiveTooLarge, makeArchive, MAX_ARCHIVE_BYTES, type CaptureArchive } from "@/server/capture-storage-tar";
 import { appDbPath, sqliteDb } from "@/server/db/client";
@@ -37,14 +37,14 @@ function groupFiles(rows: CaptureFile[]) {
 }
 
 function summary(session: Session, checked: Inspection, stream: string | null): StorageCapture {
+  const bytes = checked.media.reduce((sum, file) => sum + file.size, 0);
   return {
     id: session.id, module: session.module, startedAtMs: session.started_at_ms, freqHz: session.freq_hz,
     review: (["kept", "flagged", "discarded"] as string[]).includes(session.review) ? session.review : "pending",
     protected: session.protected_at_ms !== null,
-    bytes: checked.media.reduce((sum, file) => sum + file.size, 0), files: checked.media.length,
-    issue: checked.issue,
-    exportable: !checked.issue && !checked.linked && !writing(session, stream),
-    blockedReason: blockedReason(session, checked, stream),
+    bytes, files: checked.media.length, issue: checked.issue,
+    exportable: bytes < MAX_ARCHIVE_BYTES && !checked.issue && !checked.linked && !writing(session, stream),
+    blockedReason: blockedReason(session, checked, stream) ?? (overDigestLimit(checked.media) ? digestLimitMessage : null),
   };
 }
 
@@ -114,19 +114,20 @@ async function select(ids: string[], cleanup: boolean) {
   const { rows, selected, digest } = databaseSnapshot(ids);
   const known = links();
   if (!known || selected.length > ids.length * 2) throw conflict();
-  // Refuse oversized archives before spending time hashing their media.
-  if (!cleanup && selected.reduce((total, file) => total + Math.max(0, file.byte_size ?? 0), 0) > MAX_ARCHIVE_BYTES) {
-    throw new ArchiveTooLarge();
-  }
+  // Establish eligibility and sizes for every member before the first digest read.
   const groups = groupFiles(selected);
   const selection = [];
   for (const row of rows) {
-    const checked = await inspect(row, groups.get(row.id) ?? [], known, true);
+    const checked = await inspect(row, groups.get(row.id) ?? [], known);
     const capture = summary(row, checked, activeStream());
+    if (!cleanup && !checked.issue && capture.bytes >= MAX_ARCHIVE_BYTES) throw new ArchiveTooLarge();
+    if (cleanup && overDigestLimit(checked.media) && !checked.issue) throw new DigestLimitExceeded();
     if (cleanup ? capture.blockedReason : !capture.exportable) throw conflict(capture.blockedReason ?? "Recording cannot be safely exported.");
     selection.push({ capture, media: checked.media });
   }
   const media = selection.flatMap((item) => item.media);
+  if (!cleanup && media.reduce((sum, file) => sum + file.size, 0) >= MAX_ARCHIVE_BYTES) throw new ArchiveTooLarge();
+  if (!await verifyDigests(media)) throw conflict("Recording checksum or file identity changed. Refresh storage and check the originals.");
   const identity = createHash("sha256").update(digest).update(JSON.stringify(media.map((file) => [file.row.id, file.directory, file.identity]))).digest("hex");
   return { digest, identity, media, selection };
 }
@@ -188,6 +189,7 @@ export async function performAction(input: StorageAction): Promise<StorageResult
     return warning ? { count: ids.length, warning } : { count: ids.length };
   } catch (error) {
     if (error instanceof StorageError) throw error;
+    if (error instanceof DigestLimitExceeded) throw conflict(digestLimitMessage);
     if (error instanceof ArchiveTooLarge) throw new StorageError(413, "Capture archive exceeds the 512 MiB limit. Export a smaller selection.");
     if (error instanceof CleanupConflict && error.residue) throw conflict("Cleanup stopped without deleting capture records, but some files could not be restored. Staged files were retained; inspect storage before retrying.");
     throw conflict();
@@ -220,6 +222,7 @@ export async function clearActivityEvents(moduleId: AudioCaptureModule): Promise
     if (warning) throw new StorageError(500, warning);
   } catch (error) {
     if (error instanceof StorageError && error.status === 500) throw error;
+    if (error instanceof DigestLimitExceeded) throw conflict(`Activity not cleared. ${digestLimitMessage}`);
     if (error instanceof CleanupConflict && error.residue) throw conflict("Staged files retained. Inspect capture storage before retrying.");
     throw conflict("Activity not cleared. Check for protected, shared, active or incomplete captures in System Status.");
   } finally { state.busy = false; }
