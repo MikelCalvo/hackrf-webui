@@ -218,12 +218,15 @@ const AUDIO_SAMPLE_RATE_HZ = 2_000_000;
 type HackrfInfo = { info: Record<string, string>; cliAvailable: boolean; at: number; identity: string | null };
 let infoCache: HackrfInfo | null = null;
 
-function readHackrfInfoSnapshot(observation: UsbLinkObservation, allowProbe: boolean): {
+function readHackrfInfoSnapshot(observation: UsbLinkObservation, allowProbe: boolean | "identify"): {
   observation: UsbLinkObservation;
   info: HackrfInfo | null;
 } {
   if (infoCache?.identity !== observation.identity || observation.link.state === "disconnected") infoCache = null;
-  if (observation.identity && (!infoCache || Date.now() - infoCache.at >= HACKRF_INFO_CACHE_MS) && allowProbe) {
+  // Background header reads only need one successful identification per USB
+  // enumeration. Retry failures slowly; an explicit RX start still revalidates.
+  const ttl = allowProbe === "identify" ? (infoCache?.info.board ? Infinity : 60_000) : HACKRF_INFO_CACHE_MS;
+  if (observation.identity && (!infoCache || Date.now() - infoCache.at >= ttl) && allowProbe) {
     const result = spawnSync("hackrf_info", [], {
       encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 800, killSignal: "SIGKILL", maxBuffer: 32_768,
     });
@@ -418,7 +421,7 @@ class HackRFService {
     this.activeStream.pendingRetuneDescriptor = null;
   }
 
-  getStatus(allowIdleProbe = false): HardwareStatus {
+  getStatus(allowIdleProbe: boolean | "identify" = false): HardwareStatus {
     const binaryPath = nativeBinaryPath();
     const activeStream = this.activeSnapshot();
     const owner = hackrfDeviceService.getOwner()?.id;
@@ -433,7 +436,7 @@ class HackRFService {
     const binaryAvailable = simulator || cachedBinaryAvailable();
     const ffmpegAvailable = simulator || cachedFfmpegAvailable();
     const { observation, info } = !simulator && observed
-      ? readHackrfInfoSnapshot(observed, allowIdleProbe && !busy)
+      ? readHackrfInfoSnapshot(observed, !busy && allowIdleProbe)
       : { observation: observed, info: null };
     const link = observation?.link ?? { state: "unknown" as const, speedMbps: null };
     const stream = this.activeStream;

@@ -89,7 +89,7 @@ test("status GET protects telemetry, counts real connections, reads scoped event
   const { hackrfService } = await import("@/server/hackrf");
   const { sqliteDb } = await import("@/server/db/client");
   const hardware = t.mock.method(hackrfService, "getStatus");
-  const req = (host = "127.0.0.1", signal?: AbortSignal) => new Request(`http://${host}/api/runtime/status`, { signal }) as Parameters<typeof GET>[0];
+  const req = (host = "127.0.0.1", signal?: AbortSignal) => new Request(`http://${host}/api/runtime/status`, { signal }) as Parameters<typeof events>[0];
   assert.equal((await GET(req("example.invalid"))).status, 403);
   process.env.HACKRF_WEBUI_TOKEN = "fixture";
   assert.equal((await GET(req())).status, 401);
@@ -100,7 +100,8 @@ test("status GET protects telemetry, counts real connections, reads scoped event
     assert.equal(response.status, 200);
     assert.match(response.headers.get("cache-control") ?? "", /no-store/);
     const text = await response.text();
-    assert.doesNotMatch(text, /sensitive|secret|SIMULATED|radioText|\/home\/|latitude|longitude|\.sqlite/i);
+    assert.doesNotMatch(text, /SIMULATED/); // exact simulator serial, not the lowercase firmware name
+    assert.doesNotMatch(text, /sensitive|secret|serial|radioText|\/home\/|latitude|longitude|\.sqlite/i);
     return JSON.parse(text) as SystemStatus;
   };
   const put = sqliteDb.prepare("INSERT INTO scan_runs(id,module,mode,status,started_at_ms,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,1,1)");

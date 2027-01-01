@@ -155,24 +155,17 @@ function buildPathProbe(cwd: string, filePath: string, checks?: PathProbeMap): P
   };
 }
 
-function countRecordValues(value: unknown): number {
-  if (!isObject(value)) {
-    return 0;
-  }
-  return Object.values(value).reduce<number>((count, entry) => {
-    if (typeof entry === "number") {
-      return count + entry;
-    }
-    if (Array.isArray(entry)) {
-      return count + entry.length;
-    }
-    return count + 1;
-  }, 0);
+function countListeners(value: unknown): number {
+  if (!Array.isArray(value)) return 0;
+  return value.reduce((total, entry) => total + (isObject(entry) && typeof entry.listeners === "number"
+    && Number.isSafeInteger(entry.listeners) && entry.listeners >= 0 ? entry.listeners : 0), 0);
 }
 
 function sanitizeHardwareStatus(status: HardwareStatus, cwd: string): RuntimeDiagnostics["hardware"] {
   return redactDiagnosticValue({
     ...status,
+    activeStream: status.activeStream ? { ...status.activeStream, id: "[redacted]", label: "[redacted]", pendingLabel: null } : null,
+    message: `Hardware: ${status.state}.`,
     binaryPath: publicPath(status.binaryPath, cwd),
     serial: status.serial ? "[redacted]" : "",
   });
@@ -193,10 +186,10 @@ function buildWarnings(paths: RuntimeDiagnostics["paths"], services: RuntimeDiag
     warnings.push("Capture storage is missing or not writable.");
   }
   if (services.aisRuntime.state === "error") {
-    warnings.push(`AIS runtime error: ${services.aisRuntime.message}`);
+    warnings.push("AIS runtime error. Check decoder dependencies and receiver availability.");
   }
   if (services.adsbRuntime.state === "error") {
-    warnings.push(`ADS-B runtime error: ${services.adsbRuntime.message}`);
+    warnings.push("ADS-B runtime error. Check decoder dependencies and receiver availability.");
   }
   return warnings;
 }
@@ -214,7 +207,9 @@ export function buildRuntimeDiagnostics(options: BuildRuntimeDiagnosticsOptions)
   const paths: RuntimeDiagnostics["paths"] = {
     projectRoot: buildPathProbe(cwd, cwd, options.pathChecks),
     nativeBinary: buildPathProbe(cwd, nativeBinaryPath, options.pathChecks),
-    captures: buildPathProbe(cwd, "data/captures", options.pathChecks),
+    captures: env.HACKRF_WEBUI_CAPTURE_ROOT?.trim()
+      ? { path: "<configured>", ...probePath(path.resolve(cwd, env.HACKRF_WEBUI_CAPTURE_ROOT.trim()), options.pathChecks?.["<configured>"]) }
+      : buildPathProbe(cwd, "data/captures", options.pathChecks),
     runtime: buildPathProbe(cwd, "runtime", options.pathChecks),
     mapsManifest: buildPathProbe(cwd, "public/tiles/osm/manifest.json", options.pathChecks),
     aiAssets: buildPathProbe(cwd, "assets/ai", options.pathChecks),
@@ -242,17 +237,20 @@ export function buildRuntimeDiagnostics(options: BuildRuntimeDiagnosticsOptions)
     services: {
       ais: redactDiagnosticValue({
         ...options.services.aisRuntime,
+        message: `AIS decoder: ${options.services.aisRuntime.state}.`,
         binaryPath: publicPath(options.services.aisRuntime.binaryPath, cwd),
       }),
       adsb: redactDiagnosticValue({
         ...options.services.adsbRuntime,
+        receiverLatitude: null, receiverLongitude: null,
+        message: `ADS-B decoder: ${options.services.adsbRuntime.state}.`,
         binaryPath: publicPath(options.services.adsbRuntime.binaryPath, cwd),
         jsonDir: publicPath(options.services.adsbRuntime.jsonDir, cwd),
       }),
       radio: {
         stats: options.services.supervisor.stats,
         liveSessionCount: options.services.supervisor.stats.liveSessionCount,
-        listenerCount: countRecordValues(options.services.supervisor.listeners),
+        listenerCount: countListeners(options.services.supervisor.listeners),
       },
     },
     warnings: [],

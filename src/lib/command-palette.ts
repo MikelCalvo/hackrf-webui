@@ -102,7 +102,7 @@ export const PALETTE_NAVIGATION: PaletteEntry[] = [
   ...APP_MODULES.map(({ id, label, band, path }) => ({ id: `open:${id}`, label: `Open ${label}`, detail: `${band} · Module`, action: { kind: "navigate" as const, href: path } })),
   ...[
     ["Settings", "/settings", "Preferences · General, Sidebar, AI, Diagnostics"],
-    ["Runtime diagnostics", "/runtime", "Hardware and service health"],
+    ["System Status", "/runtime", "Runtime diagnostics · Hardware, storage and captures"],
     ["FM coverage", "/fm/coverage", "Global catalog coverage"],
   ].map(([label, href, detail]) => ({ id: `open:${href}`, label: `Open ${label}`, detail, action: { kind: "navigate" as const, href } })),
 ];

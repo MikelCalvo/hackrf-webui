@@ -97,7 +97,7 @@ class RadioSupervisor {
 
   observeHardware(): HardwareStatus {
     const busy = this.sessions.size > 0 || this.store.list().length > 0;
-    const status = hackrfService.getStatus(!busy);
+    const status = hackrfService.getStatus(!busy && "identify");
     if (status.usbLink && busy && status.usbLink.testAvailability === "available") {
       status.usbLink.testAvailability = "busy";
     }
@@ -310,7 +310,13 @@ class RadioSupervisor {
       sessions: this.listSessions(),
       scheduler: this.scheduler.getDebugState(),
       recentSessionEvents: this.events.listRecent(),
-      listeners: this.events.getListenerCounts(),
+      // Each live session also has a private history observer. Only expose
+      // subscriptions to current sessions, not that observer or closed streams.
+      listeners: this.events.getListenerCounts()
+        .filter(({ sessionId }) => this.sessions.has(sessionId))
+        .map(({ sessionId, listeners }) => ({ sessionId,
+          listeners: Math.max(0, listeners - Number(this.historyObservers.has(sessionId))),
+        })).filter(({ listeners }) => listeners > 0),
       stats: {
         createdCount: this.createdCount,
         stoppedCount: this.stoppedCount,

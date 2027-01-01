@@ -32,6 +32,7 @@ export async function GET(
     return Response.json({ message: "Radio session not found." }, { status: 404 });
   }
 
+  let release: () => void;
   const stream = new ReadableStream<Uint8Array>({
     start: (controller) => {
       let closed = false;
@@ -42,9 +43,7 @@ export async function GET(
         try {
           controller.enqueue(chunk);
         } catch {
-          closed = true;
-          unsubscribe();
-          clearInterval(heartbeat);
+          release();
         }
       };
 
@@ -57,19 +56,19 @@ export async function GET(
       });
       const heartbeat = setInterval(() => safeEnqueue(sseComment("keep-alive")), HEARTBEAT_MS);
 
-      safeEnqueue(sseFrame("snapshot", snapshot));
-
-      request.signal.addEventListener("abort", () => {
+      release = () => {
+        if (closed) return;
         closed = true;
         clearInterval(heartbeat);
         unsubscribe();
-        try {
-          controller.close();
-        } catch {
-          // Ignore close failures on aborted clients.
-        }
-      }, { once: true });
+        request.signal.removeEventListener("abort", release);
+        try { controller.close(); } catch { /* Already cancelled. */ }
+      };
+      if (request.signal.aborted) return release();
+      request.signal.addEventListener("abort", release, { once: true });
+      safeEnqueue(sseFrame("snapshot", snapshot));
     },
+    cancel() { release(); },
   });
 
   return new Response(stream, {
