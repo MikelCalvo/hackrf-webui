@@ -160,6 +160,9 @@ test("summarizes storage, estimates duration and remembers the low-space thresho
   await threshold.fill("8");
   await threshold.press("Enter");
   await expect(panel.getByText(/Low space: less than 8 GiB/)).toBeVisible();
+  const alerts = page.getByRole("region", { name: "Current alerts" });
+  await expect(alerts).toContainText("Low capture space");
+  await expect(alerts.getByRole("link", { name: "Check storage" })).toHaveAttribute("href", "#capture-storage");
   if (process.env.CAPTURE_STORAGE_SCREENSHOTS) await panel.screenshot({ path: shot("desktop-storage") });
   await page.reload();
   await expect(threshold).toHaveValue("8");

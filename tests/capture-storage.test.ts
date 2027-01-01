@@ -244,8 +244,13 @@ test("locks are whole-batch and independent of review; legacy clear refuses the 
   assert.equal((await post({ action: "preview", ids: ["healthy"] })).status, 409);
   const kept = await capture("legacy-kept", { module: "maritime" });
   review("legacy-kept", "kept");
+  assert.equal((await legacy("maritime")).status, 409);
+  assert.equal(captureExists("legacy-kept"), true);
+  assert.deepEqual(await readFile(kept), wav);
+  review("legacy-kept", "flagged");
+  assert.equal((await legacy("maritime")).status, 409);
+  review("legacy-kept", "discarded");
   assert.equal((await legacy("maritime")).status, 204);
-  assert.equal(captureExists("legacy-kept"), false);
   await assert.rejects(access(kept), { code: "ENOENT" });
   review("healthy", "discarded");
 });

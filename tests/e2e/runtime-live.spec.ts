@@ -46,3 +46,30 @@ test("System Status follows an active session and the real inventory together wi
   }
   await expect.poll(async () => (await get(status)).sessions).toEqual([]);
 });
+
+test("refused activity clear explains how to preserve recordings and keeps the log visible", async ({ page, baseURL }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", route => new URL(route.request().url()).origin === baseURL ? route.continue() : route.abort());
+  await page.route("**/api/activity-events?**", route => route.request().method() === "DELETE"
+    ? route.fulfill({ status: 409, json: { message: "Recordings protected. Review in System Status." } })
+    : route.fulfill({ json: { events: [{ id: "log-1", module: "pmr", mode: "manual", label: "Fixture contact", freqMhz: 446.1,
+      rms: 0.1, time: "12:45", occurredAt: "2026-01-03T11:45:00Z", captureStatus: "none" }] } }));
+  await page.addInitScript(() => {
+    localStorage.setItem("hackrf-webui.location.v2", JSON.stringify({
+      version: 2, configured: true, sourceMode: "catalog", gpsdFallbackMode: "catalog",
+      catalogScope: { regionId: "europe", regionName: "Europe", countryId: "spain", countryCode: "ES",
+        countryName: "Spain", cityId: "es-bilbao", cityName: "Bilbao", latitude: 43.26, longitude: -2.93 },
+      mapPin: null, updatedAt: new Date().toISOString(),
+    }));
+  });
+  await page.goto("/pmr");
+  await expect(page.getByText("Fixture contact")).toBeVisible();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  const prompt = page.getByRole("alertdialog");
+  await prompt.getByRole("button", { name: "Delete Activity" }).click();
+  await expect(prompt.getByRole("alert")).toContainText("System Status");
+  await prompt.getByRole("button", { name: "Keep Log" }).click();
+  await expect(page.getByText("Fixture contact")).toBeVisible();
+  expect(errors).toEqual([]);
+});
