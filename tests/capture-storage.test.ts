@@ -423,3 +423,62 @@ test("ticket is single use across concurrent consumers; delete preserves activit
   assert.ok(db.prepare("SELECT 1 FROM burst_events WHERE id='retain-burst'").get());
   assert.deepEqual(db.pragma("foreign_key_check"), []);
 });
+
+test("pre-linkage streams require matching capture and burst metadata, not just a plausible folder", async () => {
+  const owner = "stream-1735815845000";
+  const metadata = JSON.stringify({ sessionId: owner });
+  db.prepare(`INSERT INTO activity_events (id,module,mode,label,freq_hz,started_at_ms,ended_at_ms,created_at_ms)
+    VALUES ('old-event','pmr','manual','fixture',446000000,0,1,0)`).run();
+  db.prepare(`INSERT INTO burst_events (id,activity_event_id,module,mode,label,freq_hz,started_at_ms,ended_at_ms,created_at_ms,updated_at_ms,metadata_json)
+    VALUES ('old-burst','old-event','pmr','manual','fixture',446000000,0,1,0,0,?)`).run(metadata);
+  const ids = ["old-session"];
+  record(ids[0], { event: "old-event", burst: "old-burst", offset: 1_000_000 });
+  db.prepare("UPDATE capture_sessions SET stream_id=NULL,metadata_json=? WHERE id=?").run(metadata, ids[0]);
+  const w = relative(ids[0], "wav", "pmr", owner);
+  const i = relative(ids[0], "cs8", "pmr", owner);
+  fileRow(ids[0], w); fileRow(ids[0], i, iq.length, "raw_iq", "cs8");
+  const a = await store(w, wav); const b = await store(i, iq);
+  const sibling = await store(relative(ids[0], "wav", "pmr", owner, "20260102_030406000"), wav);
+  const entry = async () => ((await (await get()).json()) as CaptureStorage).captures.find(row => row.id === ids[0]);
+  assert.equal((await entry())?.issue, null);
+  assert.equal((await entry())?.files, 2);
+  assert.equal((await post({ action: "export", ids })).status, 200);
+  const ticket = await preview(...ids);
+  const edit = db.prepare("UPDATE burst_events SET metadata_json=? WHERE id='old-burst'");
+  edit.run('{"sessionId":"stream-1735815845001"}');
+  assert.equal((await entry())?.issue, "unsafe");
+  assert.equal((await remove(ids, ticket.ticket)).status, 409);
+  assert.equal((await post({ action: "preview", ids })).status, 409);
+  assert.deepEqual(await readFile(a), wav);
+  edit.run(metadata);
+  assert.equal((await remove(ids, (await preview(...ids)).ticket)).status, 200);
+  await assert.rejects(access(b), { code: "ENOENT" });
+  assert.deepEqual(await readFile(sibling), wav);
+});
+
+test("large IQ recordings export as bounded chunks without buffering the archive in RAM", async () => {
+  const id = "long-recording";
+  record(id);
+  const large = relative(id, "cs8");
+  const file = await store(large, iq);
+  const size = 34 * 1024 ** 2;
+  await truncate(file, size);
+  fileRow(id, large, size, "raw_iq", "cs8");
+  const res = await post({ action: "export", ids: [id] });
+  assert.equal(res.status, 200);
+  const reader = res.body!.getReader();
+  let length = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    assert.ok(value.length <= 256 * 1024);
+  }
+  assert.equal(length, Number(res.headers.get("content-length")));
+  assert.ok(length > size);
+  const cancelled = await post({ action: "export", ids: [id] });
+  const consumer = cancelled.body!.getReader();
+  await consumer.read();
+  await consumer.cancel();
+  assert.equal((await post({ action: "protect", ids: [id], protected: true })).status, 200);
+});
