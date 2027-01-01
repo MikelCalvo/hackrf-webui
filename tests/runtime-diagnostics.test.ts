@@ -120,3 +120,23 @@ test("buildRuntimeDiagnostics reports modes, runtime health and redacted safe pa
   const json = JSON.stringify(diagnostics);
   assert.doesNotMatch(json, /top-secret-token|public-secret-token|0000000000000000feedface12345678/);
 });
+
+test("diagnostics checks the actual configured capture volume, not the default directory", () => {
+  const diagnostics = buildRuntimeDiagnostics({
+    cwd: "/repo", env: { HACKRF_WEBUI_CAPTURE_ROOT: "/media/private/unavailable" },
+    services: baseServices(), pathChecks: { "data/captures": { exists: true, writable: true } },
+  });
+  assert.equal(diagnostics.paths.captures.writable, false);
+  assert.match(diagnostics.warnings.join(" "), /Capture storage/);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /private|unavailable/);
+});
+
+test("diagnostics sums listeners and never includes receiver coordinates or raw error text", () => {
+  const services = baseServices();
+  services.supervisor.listeners = [{ sessionId: "private", listeners: 2 }, { sessionId: "private", listeners: 3 }];
+  services.adsbRuntime.message = "/home/private/internals.log";
+  services.adsbRuntime.state = "error";
+  const diagnostics = buildRuntimeDiagnostics({ services });
+  assert.equal(diagnostics.services.radio.listenerCount, 5);
+  assert.doesNotMatch(JSON.stringify(diagnostics), /private|43\.263|-2\.935/);
+});

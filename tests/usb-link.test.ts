@@ -244,3 +244,23 @@ test("the USB test POST refuses 12 Mb/s before reserving or launching RX", async
   assert.match(refusal.message, /insufficient USB bandwidth/i);
   assert.equal(hackrfDeviceService.getOwner(), null);
 });
+
+test("recurring header and diagnostics reads do not repeatedly open an idle radio", async (t) => {
+  const { add, probes, transferCalled } = await nativeStatusFixture(t);
+  add("8-1", "480", "104");
+  const hardware = await import("@/app/api/hardware/route");
+  const diagnostics = await import("@/app/api/runtime/diagnostics/route");
+  const req = new Request("http://127.0.0.1/api/hardware") as Parameters<typeof hardware.GET>[0];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (let n = 0; n < 3; n++) {
+    assert.equal((await (await hardware.GET(req)).json()).firmware, "test-fw");
+    assert.equal((await diagnostics.GET(req)).status, 200);
+    now += 10_000;
+  }
+  assert.equal(probes(), 1, "reuse identity until re-enumeration");
+  assert.equal(transferCalled(), false);
+  add("8-1", "480", "105");
+  await hardware.GET(req);
+  assert.equal(probes(), 2);
+});

@@ -54,3 +54,12 @@ test("PMR, airband and maritime results use stable catalog IDs and valid manual 
 test("capture links carry only the encoded selected identifier", () => {
   assert.equal(capturePaletteHref("capture one&x=#1"), "/sigint?capture=capture+one%26x%3D%231");
 });
+
+test("System Status remains searchable by its legacy name and storage", async () => {
+  const { PALETTE_NAVIGATION } = await import("../src/lib/command-palette");
+  for (const q of ["system status", "runtime diagnostics", "storage"]) {
+    const [target] = matchPaletteEntries(PALETTE_NAVIGATION, q);
+    assert.equal(target?.label, "Open System Status");
+    assert.deepEqual(target?.action, { kind: "navigate", href: "/runtime" });
+  }
+});
