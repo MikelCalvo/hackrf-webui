@@ -1,6 +1,6 @@
 import "server-only";
 
-import { constants, closeSync, openSync } from "node:fs";
+import { constants, closeSync, lstatSync, openSync, readlinkSync } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import { access, lstat, open, opendir, statfs } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -24,6 +24,44 @@ export function missing(error: unknown): boolean {
 export function safeRelative(value: string): boolean {
   return value.length > 0 && value.length <= 1024 && !/[\\\x00-\x1f\x7f]/u.test(value)
     && value.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+// Legacy playback can resolve symbolic aliases. Never open those names or
+// follow links outside the capture tree. Map in-tree aliases to the same inode
+// for exclusion only; an ambiguous reference must not grant deletion authority.
+export function legacyAliases() {
+  const cache = new Map<string, { name: string; inode: string } | null>();
+  function resolve(name: string, depth: number): { name: string; inode: string } | null {
+    if (depth > 40 || name.length > 4096 || name.split("/").length > 64) throw new Error("Unverifiable alias");
+    if (cache.has(name)) return cache.get(name)!;
+    const parent = path.posix.dirname(name);
+    const dir = parent === "." ? { name: "" } : resolve(parent, depth + 1);
+    if (!dir) return null;
+    const actual = path.posix.join(dir.name, path.posix.basename(name));
+    const full = path.join(/*turbopackIgnore: true*/ captureRoot, actual);
+    try {
+      const stat = lstatSync(full, { bigint: true });
+      if (stat.isSymbolicLink()) {
+        const target = readlinkSync(full);
+        const relative = path.relative(captureRoot, path.resolve(path.dirname(full), target));
+        if (relative === ".." || relative.startsWith("../") || !relative) throw new Error("External alias");
+        // Do not collapse '..' through an intermediate link and miss a target.
+        if (target.replace(/^(?:\.\.?\/)+/, "").split("/").includes("..")) throw new Error("Ambiguous alias");
+        cache.set(name, resolve(relative, depth + 1));
+      } else {
+        cache.set(name, { name: actual, inode: directoryIdentity(stat) });
+      }
+    } catch (error) {
+      if (!missing(error)) throw error;
+      cache.set(name, null);
+    }
+    return cache.get(name)!;
+  }
+  return (name: string) => {
+    // Legacy APIs normalize before access and refuse escapes from this root.
+    if (!name || name === "." || name === ".." || name.startsWith("../") || path.isAbsolute(name)) return null;
+    return resolve(name, 0)?.inode ?? null;
+  };
 }
 
 export async function anchoredDir(absolute: string): Promise<FileHandle> {
@@ -138,16 +176,19 @@ export async function scanTree(root: string, linked?: ReadonlySet<string> | null
 }
 
 export async function capacity(root: string) {
-  const value = { totalBytes: null as number | null, freeBytes: null as number | null, writable: false };
+  const value = { totalBytes: null as number | null, usedBytes: null as number | null, freeBytes: null as number | null, writable: false };
   try {
     const handle = await anchoredDir(root);
     try {
       const anchored = fdPath(handle.fd, ".");
       const stats = await statfs(anchored, { bigint: true });
       const total = Number(stats.blocks * stats.bsize);
-      const free = Number(stats.bavail * stats.bsize);
-      if (Number.isSafeInteger(total) && Number.isSafeInteger(free)) {
+      // Free blocks reserved for the system are neither occupied nor available to the recorder.
+      const used = Number((stats.blocks - stats.bfree) * stats.bsize);
+      const free = Math.max(0, Number(stats.bavail * stats.bsize));
+      if ([total, used, free].every(Number.isSafeInteger) && used >= 0 && used <= total && free <= total) {
         value.totalBytes = total;
+        value.usedBytes = used;
         value.freeBytes = free;
       }
       await access(anchored, constants.W_OK | constants.X_OK);

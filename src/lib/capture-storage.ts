@@ -17,6 +17,7 @@ export type StorageCapture = {
 export type CaptureStorage = {
   sampledAt: number;
   totalBytes: number | null;
+  usedBytes: number | null;
   freeBytes: number | null;
   writable: boolean;
   partial: boolean;

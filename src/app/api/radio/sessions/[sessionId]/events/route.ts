@@ -53,7 +53,7 @@ export async function GET(
           return;
         }
         safeEnqueue(sseFrame(event.type, event));
-      });
+      }, () => release());
       const heartbeat = setInterval(() => safeEnqueue(sseComment("keep-alive")), HEARTBEAT_MS);
 
       release = () => {

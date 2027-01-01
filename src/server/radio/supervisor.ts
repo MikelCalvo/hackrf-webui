@@ -81,8 +81,11 @@ class RadioSupervisor {
   }
 
   private finishReceiverObservation(id: string): void {
-    this.historyObservers.get(id)?.finish();
-    this.historyObservers.delete(id);
+    try { this.historyObservers.get(id)?.finish(); }
+    finally {
+      this.historyObservers.delete(id);
+      this.events.endSession(id);
+    }
   }
 
   private createdCount = 0;
@@ -97,7 +100,7 @@ class RadioSupervisor {
 
   readHardware(identify = false): HardwareStatus {
     const busy = this.sessions.size > 0 || this.store.list().length > 0;
-    const status = hackrfService.getStatus(identify && !busy && "identify");
+    const status = hackrfService.getStatus(identify && !busy && "identify", "passive");
     if (status.usbLink && busy && status.usbLink.testAvailability === "available") {
       status.usbLink.testAvailability = "busy";
     }
@@ -247,8 +250,8 @@ class RadioSupervisor {
     });
   }
 
-  subscribe(sessionId: string, listener: (event: RadioSessionEvent) => void): () => void {
-    return this.events.subscribe(sessionId, listener);
+  subscribe(sessionId: string, listener: (event: RadioSessionEvent) => void, onEnd?: () => void): () => void {
+    return this.events.subscribe(sessionId, listener, onEnd);
   }
 
   stopSession(sessionId: string): Promise<boolean> {
@@ -315,10 +318,8 @@ class RadioSupervisor {
       sessions: this.listSessions(),
       scheduler: this.scheduler.getDebugState(),
       recentSessionEvents: this.events.listRecent(),
-      // Each live session also has a private history observer. Only expose
-      // subscriptions to current sessions, not that observer or closed streams.
+      // Count through stopping until endSession closes the actual SSE streams.
       listeners: this.events.getListenerCounts()
-        .filter(({ sessionId }) => this.sessions.has(sessionId))
         .map(({ sessionId, listeners }) => ({ sessionId,
           listeners: Math.max(0, listeners - Number(this.historyObservers.has(sessionId))),
         })).filter(({ listeners }) => listeners > 0),

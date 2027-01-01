@@ -69,12 +69,12 @@ async function downloadArchive(response: Response) {
 }
 
 function StorageSummary({ data, threshold }: { data: CaptureStorage; threshold: number }) {
-  const { freeBytes, totalBytes } = data;
+  const { freeBytes, totalBytes, usedBytes } = data;
   const estimate = recordingHours(freeBytes);
   const available = freeBytes != null && totalBytes != null;
   const low = freeBytes != null && threshold > 0 && freeBytes < threshold * GIB;
-  const usedPercent = freeBytes != null && totalBytes != null && totalBytes > 0
-    ? Math.max(0, Math.min(100, 100 * (1 - freeBytes / totalBytes))) : null;
+  const usedPercent = usedBytes != null && totalBytes != null && totalBytes > 0
+    ? Math.max(0, Math.min(100, 100 * usedBytes / totalBytes)) : null;
   const warnings = [
     !available ? "Storage capacity unavailable. The capture volume may be missing or inaccessible." : null,
     !data.writable ? "Capture storage is not writable." : null,

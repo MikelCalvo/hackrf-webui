@@ -11,6 +11,19 @@ export class CleanupConflict extends Error {
   constructor(public readonly residue: boolean) { super("Recording cleanup could not be completed."); }
 }
 
+// A safe rollback must be able to restore a name without replacing a file
+// created in the meantime. Verify that contract on every destination before
+// moving any original, including on removable filesystems without hard links.
+function verifyRollback(directory: number, stage: number) {
+  const probe = fdPath(stage, ".probe");
+  const target = fdPath(directory, `.vault-check-${randomUUID()}`);
+  closeSync(openSync(probe, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600));
+  try {
+    linkSync(probe, target);
+    unlinkSync(target);
+  } finally { unlinkSync(probe); }
+}
+
 type Staging = { directory: number; stage: number; name: string; moved: Array<{ media: Media; identity: string }> };
 
 /** No awaits under the SQLite write lock. Stage on the original filesystem and commit only the admitted rows. */
@@ -34,7 +47,9 @@ export function stagedDelete(media: Media[], admit: () => void, commit: () => vo
           const stage = openSync(fdPath(directory, name), constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
           group = { directory, stage, name, moved: [] };
           dirs.set(file.parent, group);
+          verifyRollback(directory, stage);
         } catch (error) {
+          if (group) throw error; // The outer finally owns both descriptors.
           if (created) {
             try { rmdirSync(fdPath(directory, name)); } catch { residue = true; }
           }

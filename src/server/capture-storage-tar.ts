@@ -5,7 +5,7 @@ import { anchoredDir, directoryIdentity, fileIdentity, openMedia, regularMedia }
 import type { Media } from "@/server/capture-storage-media";
 
 // Bound one download without requiring a second copy of an IQ file on disk.
-const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
+export const MAX_ARCHIVE_BYTES = 512 * 1024 * 1024;
 export type CaptureArchive = { stream: ReadableStream<Uint8Array>; byteLength: number };
 const BLOCK = 512;
 const padded = (size: number) => Math.ceil(size / BLOCK) * BLOCK;

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { StorageCapture } from "@/lib/capture-storage";
 import type { AudioCaptureModule } from "@/lib/types";
 import { sqliteDb } from "@/server/db/client";
+import { legacyAliases } from "@/server/capture-storage-fs";
 
 export const modules = ["pmr", "airband", "maritime", "morse"] as const;
 export const isModule = (value: string): value is AudioCaptureModule => modules.some((module) => module === value);
@@ -80,6 +81,8 @@ export function normalizeLegacyPath(value: string): string {
 
 export function links() {
   const known = new Map<string, Set<string>>();
+  const aliases = legacyAliases();
+  const targets = new Map<string, Set<string>>();
   let count = 0;
   function collect(values: Iterable<unknown>): boolean {
     for (const raw of values) {
@@ -87,9 +90,12 @@ export function links() {
       const row = raw as { path: string; owner: string };
       if (typeof row.path !== "string" || row.path.length > 4096) return false;
       const name = normalizeLegacyPath(row.path);
-      const owners = known.get(name);
-      if (owners) owners.add(row.owner);
-      else known.set(name, new Set([row.owner]));
+      let inode: string | null;
+      try { inode = aliases(name); } catch { return false; }
+      const owners = known.get(name) ?? (inode ? targets.get(inode) : null) ?? new Set<string>();
+      owners.add(row.owner);
+      known.set(name, owners);
+      if (inode) targets.set(inode, owners);
     }
     return true;
   }

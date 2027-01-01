@@ -12,7 +12,7 @@ import type { CaptureFile, Session } from "@/server/capture-storage-db";
 import { capacity, captureRoot, databaseUsage, scanTree } from "@/server/capture-storage-fs";
 import { blockedReason, inspect, writing } from "@/server/capture-storage-media";
 import type { Inspection, Media } from "@/server/capture-storage-media";
-import { ArchiveTooLarge, makeArchive, type CaptureArchive } from "@/server/capture-storage-tar";
+import { ArchiveTooLarge, makeArchive, MAX_ARCHIVE_BYTES, type CaptureArchive } from "@/server/capture-storage-tar";
 import { appDbPath, sqliteDb } from "@/server/db/client";
 import { hackrfService } from "@/server/hackrf";
 
@@ -114,6 +114,10 @@ async function select(ids: string[], cleanup: boolean) {
   const { rows, selected, digest } = databaseSnapshot(ids);
   const known = links();
   if (!known || selected.length > ids.length * 2) throw conflict();
+  // Refuse oversized archives before spending time hashing their media.
+  if (!cleanup && selected.reduce((total, file) => total + Math.max(0, file.byte_size ?? 0), 0) > MAX_ARCHIVE_BYTES) {
+    throw new ArchiveTooLarge();
+  }
   const groups = groupFiles(selected);
   const selection = [];
   for (const row of rows) {

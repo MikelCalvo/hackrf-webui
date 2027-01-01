@@ -421,7 +421,7 @@ class HackRFService {
     this.activeStream.pendingRetuneDescriptor = null;
   }
 
-  getStatus(allowIdleProbe: boolean | "identify" = false): HardwareStatus {
+  getStatus(allowIdleProbe: boolean | "identify" = false, mode: "observe" | "passive" = "observe"): HardwareStatus {
     const binaryPath = nativeBinaryPath();
     const activeStream = this.activeSnapshot();
     const owner = hackrfDeviceService.getOwner()?.id;
@@ -440,7 +440,9 @@ class HackRFService {
       : { observation: observed, info: null };
     const link = observation?.link ?? { state: "unknown" as const, speedMbps: null };
     const stream = this.activeStream;
-    if (stream?.source === "native" && stream.rds) {
+    // A dashboard sample describes loss without mutating the receiver. Its
+    // owning telemetry loop remains responsible for advancing the RDS epoch.
+    if (mode === "observe" && stream?.source === "native" && stream.rds) {
       const disconnected = link.state === "disconnected";
       if (stream.rds.disconnected !== disconnected) {
         stream.rds.disconnected = disconnected;

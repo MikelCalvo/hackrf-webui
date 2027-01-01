@@ -13,7 +13,20 @@ export class RadioEventBus {
 
   private readonly recentEvents: RecordedRadioSessionEvent[] = [];
 
-  subscribe(sessionId: string, listener: SessionListener): () => void {
+  private readonly onEnd = new WeakMap<SessionListener, () => void>();
+
+  endSession(sessionId: string): void {
+    const listeners = this.listeners.get(sessionId);
+    this.listeners.delete(sessionId);
+    for (const listener of listeners ?? []) {
+      const close = this.onEnd.get(listener);
+      this.onEnd.delete(listener);
+      close?.();
+    }
+  }
+
+  subscribe(sessionId: string, listener: SessionListener, onEnd?: () => void): () => void {
+    if (onEnd) this.onEnd.set(listener, onEnd);
     const set = this.listeners.get(sessionId) ?? new Set<SessionListener>();
     set.add(listener);
     this.listeners.set(sessionId, set);
@@ -23,6 +36,7 @@ export class RadioEventBus {
       if (!current) {
         return;
       }
+      this.onEnd.delete(listener);
       current.delete(listener);
       if (current.size === 0) {
         this.listeners.delete(sessionId);

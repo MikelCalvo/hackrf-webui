@@ -33,8 +33,6 @@ function fileLocation(session: Session, row: CaptureFile) {
   return { ext, leaf, parent: path.join(captureRoot, ...parts.slice(0, -1)) };
 }
 
-const MAX_HASH_BYTES = 64 * 1024 * 1024;
-
 export async function inspect(session: Session, rows: CaptureFile[], links: ReadonlyMap<string, ReadonlySet<string>> | null,
   verifyDigest = false): Promise<Inspection> {
   const result: Inspection = { issue: rows.length ? null : "incomplete", media: [], linked: links === null };
@@ -70,13 +68,13 @@ export async function inspect(session: Session, rows: CaptureFile[], links: Read
               || header.toString("ascii", 36, 40) !== "data" || header.readUInt32LE(40) !== size - 44) setIssue("incomplete");
           }
           if (verifyDigest && row.sha256 !== null) {
-            if (!/^[\da-f]{64}$/i.test(row.sha256) || size > MAX_HASH_BYTES) setIssue("unsafe");
+            if (!/^[\da-f]{64}$/i.test(row.sha256)) setIssue("unsafe");
             else {
               const hash = createHash("sha256");
               const chunk = Buffer.allocUnsafe(Math.min(256 * 1024, size));
               for (let offset = 0; offset < size;) {
                 const { bytesRead } = await handle.read(chunk, 0, Math.min(chunk.length, size - offset), offset);
-                if (!bytesRead) break;
+                if (!bytesRead) { setIssue("unsafe"); break; }
                 hash.update(chunk.subarray(0, bytesRead));
                 offset += bytesRead;
               }
