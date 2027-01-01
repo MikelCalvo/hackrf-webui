@@ -32,6 +32,8 @@ test.describe("Token-protected release smoke", () => {
     for (const [endpoint, authorizedStatus] of [
       ["/api/command-palette?q=FM&country=spain", 200],
       ["/api/activity-summary", 200],
+      ["/api/runtime/status", 200],
+      ["/api/runtime/storage", 200],
       ["/api/hardware", 200],
       ["/api/library", 200],
       ["/api/fm/history?site=local", 200],

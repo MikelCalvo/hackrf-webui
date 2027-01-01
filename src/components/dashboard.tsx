@@ -1543,7 +1543,7 @@ export function Dashboard({
         ) : null}
 
         <Link
-          aria-label={`Runtime status: ${runtimeSummaryError ? "unavailable" : runtimeSummary?.label ?? "loading"}`}
+          aria-label={`System Status: ${runtimeSummaryError ? "unavailable" : runtimeSummary?.label ?? "loading"}`}
           className={cx(
             "flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold transition hover:brightness-125",
             runtimeSummaryError
@@ -1557,7 +1557,7 @@ export function Dashboard({
                     : "border-white/10 bg-white/[0.03] text-[var(--muted)]",
           )}
           href="/runtime"
-          title="Open runtime diagnostics"
+          title="Open System Status"
         >
           <span className={cx(
             "h-1.5 w-1.5 rounded-full",
@@ -1569,7 +1569,7 @@ export function Dashboard({
                   ? "bg-emerald-300"
                   : "animate-pulse bg-white/35",
           )} />
-          <span className="hidden sm:inline">Runtime · {runtimeSummaryError ? "Unavailable" : runtimeSummary?.label ?? "Checking"}</span>
+          <span className="hidden sm:inline">System · {runtimeSummaryError ? "Unavailable" : runtimeSummary?.label ?? "Checking"}</span>
         </Link>
 
         <div className="flex-1" />

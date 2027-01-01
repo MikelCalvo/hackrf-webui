@@ -227,7 +227,7 @@ test("mobile Settings section menu keeps operational controls reachable", async 
 test("runtime diagnostics returns to the exact previous module URL", async ({ page }) => {
   await seedLocation(page);
   await page.goto("/settings?context=return#panel");
-  await page.getByRole("link", { name: /^Runtime status:/ }).click();
+  await page.getByRole("link", { name: /^System Status:/ }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("heading", { name: "Runtime diagnostics" })).toBeVisible();
   const back = page.getByRole("link", { name: "Back to Settings" });

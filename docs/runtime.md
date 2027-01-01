@@ -8,6 +8,14 @@ One HackRF serves one live session. Leaving its module does not stop reception. 
 
 For API clients, `GET /api/radio/sessions` returns the current owner. Send `X-Receiver-Session: idle` on `POST /api/radio/sessions` for an idle-only start. To change modules, obtain confirmation and send the exact current session ID instead. A mismatched expectation or a cross-module request without confirmation returns `409` without stopping the current owner. Legacy FM stream URLs also refuse to take over another module. Use `PATCH` or `DELETE` on `/api/radio/sessions/{id}` to target a specific session.
 
+### System Status
+
+Open `/runtime` or search for **System Status** in the command palette. Resource readings refer to the machine running HackRF WebUI, not your browser. CPU usage needs two samples. The first reading and the first after a long gap are blank, not zero. Linux reports available memory including reclaimable cache, a CPU package sensor if recognized, and the first present system battery. A USB peripheral battery does not count. Mains state is separate from charging. Missing sensors stay unavailable.
+
+The receiver panel counts open session event connections, not people or IP addresses. A tab can hold multiple connections. During an FM search or survey, the probe is not presented as a listening frequency. FM SNR is an estimate, RF level is in dBFS, and clipping is the proportion of samples that reached the limit. The RDS indicator reports decoder state without copying broadcast text or station names into the status history.
+
+`GET /api/runtime/status` uses the normal sensitive API access rules and returns an uncached JSON sample. It uses existing telemetry and USB enumeration data. It does not start a decoder, tune the radio, call `hackrf_info` or run a throughput test. The shared hardware header can identify an idle device once per observed USB enumeration and retry failed identification after a minute. Successful identification is discarded when the device disappears or changes. The timeline shows up to 100 recent events from observed receiver intervals, incidents and USB transitions within the last 30 days. It is not a continuous system log. Hardware and simulated USB changes are kept separate.
+
 ### USB link
 
 Select the USB status in the header by touch, click or keyboard to see the negotiated speed, device, firmware, configured sample rate and nominal I/Q payload. **Open USB diagnostics in Runtime** takes you to the full panel. On Linux the indicator reads the device's negotiated speed, not the root hub's maximum. A HackRF One normally reports **High-speed · 480 Mb/s**. At **12 Mb/s** even the 2 MS/s FM stream needs more bandwidth than the link can supply. Check the connection before listening. An unknown speed, missing sysfs access or multiple candidate devices is not evidence of a bad cable. The device model is shown only when identified.
@@ -132,7 +140,7 @@ Module routes:
 - `/adsb`
 - `/morse`
 
-`/settings` controls startup, sidebar and local AI preferences. `/runtime` shows redacted diagnostics.
+`/settings` controls startup, sidebar and local AI preferences. `/runtime` shows [System Status](#system-status) and redacted diagnostics.
 
 The root route `/` restores the last operational module if enabled and available. Otherwise it opens the default module chosen in Settings, or `/fm` if none is set.
 
