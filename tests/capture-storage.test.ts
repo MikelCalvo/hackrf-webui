@@ -236,7 +236,7 @@ test("other users' recordings remain exportable but cannot be cleaned up", async
   const { ticket } = await preview(id);
   // Model an effective account change without privileges or chown.
   const other = (await fs.promises.stat(file)).uid === 0 ? 1000 : 0;
-  const account = t.mock.method(process, "geteuid", () => other);
+  const account = t.mock.method(process as { geteuid(): number }, "geteuid", () => other);
   try {
     const page: CaptureStorage = await (await get("?module=maritime")).json();
     const archive = await post({ action: "export", ids: [id] });
