@@ -4,6 +4,16 @@ All notable changes to `hackrf-webui` are tracked here.
 
 ## Unreleased
 
+- FM shows live RDS from the station you are receiving: short name (PS), RadioText, program type, alternative frequencies and RT+ song tags when the broadcaster sends them. It never renames a preset or changes the catalog. [How RDS works](docs/runtime.md#live-fm-rds).
+- Scan 87.5 to 108 MHz from the band explorer while a station is playing. Audio pauses during the scan and returns to your station when it ends or you cancel. Listen to what it found or compare two completed scans. Results are signals confirmed on that pass, not a complete station list.
+- The FM list keeps catalog stations and your presets alongside what your receiver actually picked up. Reception history is grouped by receiver area and stores no RadioText, song tags or precise positions. See [reception history and band scans](docs/runtime.md#fm-reception-history-and-band-scans).
+- **System Status** at `/runtime` shows the server's CPU, memory, temperature, battery and power, plus receiver activity, decoder health, open connections and recent USB changes. Status readings never tune the radio, start a decoder or run a throughput test. Download a safe JSON snapshot without paths, frequencies or station names.
+- **Capture storage** shows disk usage, estimated recording time and the recordings behind it. Lock recordings, export originals with a manifest as a TAR, or preview a selection before deleting it. Nothing is deleted automatically.
+- Clearing a module's activity log now checks its recordings first. It is refused for more than 25 recordings or when any is locked, kept, flagged, shared, incomplete or owned by another account. Review those in System Status.
+- Added `GET /api/runtime/status`, `GET` and `POST /api/runtime/storage`, `GET /api/fm/history` and scan control on FM sessions. See [runtime details](docs/runtime.md#system-status).
+
+**Upgrade:** Back up the database and captures, then run `./start.sh` with Node.js 24. Rebuild the native audio helper and the web app together: RDS and band scans need the new helper. Migrations `0008_fm_history.sql` and `0009_capture_protection.sql` add reception history and recording locks without changing existing captures. Capture management requires Linux, and cleanup requires a filesystem with hard links, so it is refused on exFAT.
+
 ## 1.4.0 - 2026-12-28
 
 - Tune FM by typing a frequency or using the dial, keyboard, mouse wheel or touch controls. Search in either direction by signal strength. Cancelling returns to the original station without adding search steps to Recents.
