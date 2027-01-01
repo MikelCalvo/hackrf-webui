@@ -27,6 +27,7 @@ It runs on your machine. There is no cloud account, no hosted backend and no rem
 - Local `SQLite` storage for activity, captures, review state and decoded routes.
 - Setup script that can prepare system dependencies, native receivers, maps, AI assets and the ADS-B backend.
 - [System Status](docs/runtime.md#system-status) at `/runtime` shows server resources, power, receiver activity, decoder health and observed USB changes.
+- [Capture storage](docs/runtime.md#capture-storage-and-cleanup) shows disk usage and estimated recording time. Lock recordings, export originals or preview a selection before deleting it.
 
 ## Receiver and workspace controls
 

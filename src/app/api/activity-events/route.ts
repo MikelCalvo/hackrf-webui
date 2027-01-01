@@ -5,7 +5,6 @@ import type {
   CreateActivityEventInput,
 } from "@/lib/activity-events";
 import {
-  clearActivityEvents,
   createActivityEvent,
   listActivityEvents,
 } from "@/server/activity-events";
@@ -91,8 +90,12 @@ export async function DELETE(request: NextRequest): Promise<Response> {
     return Response.json({ message: "Invalid or missing module." }, { status: 400 });
   }
 
-  if (!clearActivityEvents(moduleId)) {
-    return jsonMessage("This module has protected recordings. Unlock them in System Status before clearing activity.", 409);
+  const { clearActivityEvents, StorageError } = await import("@/server/capture-storage");
+  try {
+    await clearActivityEvents(moduleId);
+  } catch (error) {
+    if (error instanceof StorageError) return jsonMessage(error.message, error.status);
+    return jsonMessage("Could not clear activity. Check System Status.", 503);
   }
   return new Response(null, { status: 204, headers: noStoreHeaders() });
 }

@@ -110,6 +110,7 @@ export function PmrModule(props: {
   const [scanLog, setScanLog] = useState<ActivityLogEntry[]>([]);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [clearingActivity, setClearingActivity] = useState(false);
+  const [clearError, setClearError] = useState("");
   const [streamError, setStreamError] = useState("");
   const [pendingAction, setPendingAction] = useState<null | { type: "scan" | "manual" | "stop"; channelId?: string }>(null);
 
@@ -306,6 +307,8 @@ export function PmrModule(props: {
       await clearPersistedActivityEvents("pmr");
       setScanLog([]);
       setClearDialogOpen(false);
+    } catch (error) {
+      setClearError(error instanceof Error ? error.message : "Unable to clear activity. Check System Status.");
     } finally {
       setClearingActivity(false);
     }
@@ -743,7 +746,7 @@ export function PmrModule(props: {
             {scanLog.length > 0 ? (
               <button
                 className="font-mono text-[9px] uppercase tracking-[0.15em] text-[var(--muted)] transition hover:text-[var(--foreground)]"
-                onClick={() => setClearDialogOpen(true)}
+                onClick={() => { setClearError(""); setClearDialogOpen(true); }}
                 type="button"
               >
                 Clear
@@ -781,6 +784,7 @@ export function PmrModule(props: {
 
       <ConfirmDialog
         busy={clearingActivity}
+        error={clearError}
         cancelLabel="Keep Log"
         confirmLabel="Delete Activity"
         description="This clears the PMR contacts from the current view, removes the stored entries from the local SQLite database, and deletes any linked WAV/IQ capture files."

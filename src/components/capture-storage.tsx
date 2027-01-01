@@ -133,7 +133,7 @@ function CaptureRow({ capture, selected, disabled, select, protect }: {
 
 type Confirmation = { preview: StoragePreview; ids: string[]; scope: string; inventory: string };
 
-export function StoragePanel() {
+export function StoragePanel({ onWarning }: { onWarning: (message: string | null) => void }) {
   const labelId = useId();
   const [query, setQuery] = useState(initialQuery);
   const [snapshot, setSnapshot] = useState<{ data: CaptureStorage; scope: string } | null>(null);
@@ -156,6 +156,14 @@ export function StoragePanel() {
   const inventoryHeading = useRef<HTMLHeadingElement>(null);
   const data = snapshot?.data;
   const queryScope = scope(query);
+  useEffect(() => {
+    const warning = readError ? "Storage check unavailable" : !data ? null
+      : !data.writable ? "Capture storage is not writable"
+      : data.freeBytes !== null && threshold > 0 && data.freeBytes < threshold * GIB ? "Low capture space"
+      : data.partial ? "Storage inventory is partial"
+      : data.issues.missing || data.issues.incomplete || data.issues.unsafe ? "Capture file issues" : null;
+    onWarning(warning);
+  }, [data, onWarning, readError, threshold]);
   const inventory = snapshot?.scope === queryScope ? data : undefined;
   const totalPages = Math.max(1, Math.ceil((inventory?.totalCaptures ?? 0) / STORAGE_PAGE_SIZE));
   const disabled = loading || !!readError || !!pending || !inventory;
@@ -313,7 +321,7 @@ export function StoragePanel() {
     void perform({ action: "delete", ids: saved.ids, ticket: saved.preview.ticket });
   }
 
-  return <section className="capture-storage" aria-labelledby={labelId}>
+  return <section className="capture-storage" id="capture-storage" aria-labelledby={labelId}>
     <header className="cs-header">
       <div><h2 id={labelId}>Capture storage</h2>{data && <p>Last sample: {time(data.sampledAt)}</p>}</div>
       <button className="cs-button" type="button" disabled={loading || !!pending || !!confirmation} onClick={() => void refresh(query)}>

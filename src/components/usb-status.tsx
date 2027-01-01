@@ -113,7 +113,7 @@ export function UsbStatusIndicator() {
         <UsbLinkFields status={status} className="mt-4" />
         <Link href="/runtime#usb-link" prefetch={false} onNavigate={() => dialog.current?.close()}
           className="mt-4 inline-flex min-h-10 items-center rounded-lg border border-white/15 px-3 text-sm font-semibold text-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]">
-          Open USB diagnostics in Runtime
+          Open USB diagnostics in System Status
         </Link>
       </dialog>
     </>

@@ -254,8 +254,10 @@ function Receiver({ sample }: { sample: Status | null }) {
   );
 }
 
-function Alerts({ sample }: { sample: Status | null }) {
-  const alerts = sample?.alerts ?? [];
+function Alerts({ sample, storageWarning }: { sample: Status | null; storageWarning: string | null }) {
+  const alerts: Status["alerts"] = [...(sample?.alerts ?? [])];
+  if (storageWarning) alerts.push({ module: "storage", severity: "warning", title: storageWarning,
+    atMs: sample?.sampledAt ?? 0, advice: null });
   const tone = alerts.some((event) => event.severity === "error") ? "error" : alerts.some((event) => event.severity === "warning") ? "warning" : alerts.length ? "info" : sample ? "good" : "neutral";
   return (
     <section className="ss-alerts" data-tone={tone} aria-labelledby="ss-alert-heading">
@@ -263,7 +265,9 @@ function Alerts({ sample }: { sample: Status | null }) {
       {alerts.length > 0 ? <ul>{alerts.map((event, index) => (
         <li key={`${event.module}-${event.atMs}-${index}`} data-tone={event.severity}>
           <Chip tone={event.severity}>{STATUS_MODULES[event.module]} · {STATUS_SEVERITIES[event.severity]}</Chip>
-          <div><strong>{event.title}</strong>{event.advice && <p>{event.advice}</p>}</div>
+          <div><strong>{event.title}</strong>{event.advice && <p>{event.advice}</p>}
+            {event.module === "storage" && <p><a className="ss-inline" href="#capture-storage">Check storage</a></p>}
+          </div>
         </li>
       ))}</ul> : <p>{sample ? "No current alerts." : "Alert readings unavailable."}</p>}
     </section>
@@ -324,7 +328,7 @@ function download(sample: Status) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
-export function SystemStatus() {
+export function SystemStatus({ storageWarning }: { storageWarning: string | null }) {
   const { sample, failed, paused, pending, history, refresh } = useLiveStatus();
   const freshness = paused ? "Updates paused" : failed ? "Live status unavailable" : sample ? "Live" : "Loading status";
   return (
@@ -337,7 +341,7 @@ export function SystemStatus() {
         </div>
         <button type="button" className="ss-button" title="Refresh live status" aria-busy={pending} onClick={() => void refresh(true)}><Icon name="refresh" /> Refresh status</button>
       </div>
-      <Alerts sample={sample} />
+      <Alerts sample={sample} storageWarning={storageWarning} />
       <div className="ss-overview"><Receiver sample={sample} /><Host sample={sample} history={history} /></div>
       <Timeline sample={sample} />
       <div className="ss-report">

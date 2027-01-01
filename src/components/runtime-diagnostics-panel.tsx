@@ -116,6 +116,7 @@ export function RuntimeDiagnosticsPanel() {
   const { refresh: refreshUsb } = useUsbStatus();
   const [state, setState] = useState<LoadState>({ status: "idle", data: null, error: null });
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
 
   async function loadDiagnostics() {
@@ -155,9 +156,9 @@ export function RuntimeDiagnosticsPanel() {
           <h1>System Status</h1>
         </header>
 
-        <SystemStatus />
+        <SystemStatus storageWarning={storageWarning} />
         <UsbDiagnostics />
-        <StoragePanel />
+        <StoragePanel onWarning={setStorageWarning} />
 
         <section className="ss-panel ss-diagnostics" aria-labelledby="runtime-diagnostics-heading">
           <div className="ss-diagnostics-heading">

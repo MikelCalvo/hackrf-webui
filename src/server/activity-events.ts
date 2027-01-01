@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, fstatSync, lstatSync, statSync, unlinkSync } from "node:fs";
-import path from "node:path";
+import { statSync } from "node:fs";
 
 import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
 
@@ -12,10 +11,8 @@ import type {
 } from "@/lib/activity-events";
 import type { AudioDemodMode } from "@/lib/types";
 import { queueCaptureAnalysisJob } from "@/server/analysis-worker";
-import { normalizeLegacyPath } from "@/server/capture-storage-db";
-import { anchoredDirSync, captureRoot, fdPath, regularMedia, safeRelative } from "@/server/capture-storage-fs";
-import { appDb, sqliteDb } from "@/server/db/client";
-import { activityEvents, burstEvents, captureFiles, captureProtection, captureSessions } from "@/server/db/schema";
+import { appDb } from "@/server/db/client";
+import { activityEvents, burstEvents, captureFiles, captureSessions } from "@/server/db/schema";
 import { capturePathExists, captureRelativePath } from "@/server/storage";
 
 const CAPTURE_MATCH_LOOKBACK_MS = 8_000;
@@ -761,42 +758,4 @@ export function persistCapturedActivity(input: CaptureFinalizeInput): string | n
     queueCaptureAnalysisJob(sessionId, burst.id);
   }
   return sessionId;
-}
-
-export function clearActivityEvents(module: ActivityEventModule): boolean {
-  const files = sqliteDb.transaction(() => {
-    const locked = appDb.select({ id: captureProtection.captureSessionId })
-      .from(captureProtection)
-      .innerJoin(captureSessions, eq(captureSessions.id, captureProtection.captureSessionId))
-      .where(eq(captureSessions.module, module)).limit(1).get();
-    if (locked) return null;
-    const selected = appDb.select({ relativePath: captureFiles.relativePath })
-      .from(captureFiles).innerJoin(captureSessions, eq(captureFiles.captureSessionId, captureSessions.id))
-      .where(eq(captureSessions.module, module)).all();
-    const otherProtectedFiles = appDb.select({ relativePath: captureFiles.relativePath })
-      .from(captureFiles).innerJoin(captureProtection, eq(captureProtection.captureSessionId, captureFiles.captureSessionId))
-      .all();
-    const protectedNames = new Set(otherProtectedFiles.map(({ relativePath }) => normalizeLegacyPath(relativePath)));
-    if (selected.some(({ relativePath }) => protectedNames.has(normalizeLegacyPath(relativePath)))) return null;
-    appDb.delete(captureSessions).where(eq(captureSessions.module, module)).run();
-    appDb.delete(burstEvents).where(eq(burstEvents.module, module)).run();
-    appDb.delete(activityEvents).where(eq(activityEvents.module, module)).run();
-    return selected;
-  }).immediate();
-  if (!files) return false;
-
-  for (const { relativePath } of files) {
-    if (!safeRelative(relativePath)) continue;
-    try {
-      const directory = anchoredDirSync(path.dirname(path.join(captureRoot, relativePath)));
-      try {
-        const leaf = fdPath(directory, path.basename(relativePath));
-        const stat = lstatSync(leaf, { bigint: true });
-        if (regularMedia(stat) && stat.dev === fstatSync(directory, { bigint: true }).dev) unlinkSync(leaf);
-      } finally { closeSync(directory); }
-    } catch {
-      // Legacy Clear has always treated missing/unavailable media as best effort.
-    }
-  }
-  return true;
 }

@@ -32,7 +32,7 @@ test("the USB header opens by touch and keyboard at 320 px and links to Runtime"
   await expect(indicator).toBeFocused();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
-  const runtime = dialog.getByRole("link", { name: /Runtime/ });
+  const runtime = dialog.getByRole("link", { name: /System Status/ });
   await expect(runtime).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/runtime#usb-link$/);
@@ -94,7 +94,7 @@ test("the shared header and activity history follow the simulated USB device acr
   await expect(linkHistory.getByRole("listitem").nth(2)).toHaveText(/Disconnected/);
   await page.keyboard.press("Escape");
   await indicator().tap();
-  await dialog.getByRole("link", { name: /Runtime/ }).tap();
+  await dialog.getByRole("link", { name: /System Status/ }).tap();
   const runtime = page.locator("#usb-link");
   await expect(runtime.getByRole("heading", { name: "USB link" })).toBeVisible();
   await expect(runtime.getByText("480 Mb/s", { exact: true })).toBeVisible();
@@ -142,7 +142,7 @@ test("open USB details update configured RX values on the existing hardware poll
   await expect(dialog.getByRole("status")).toHaveText(/Unknown/);
   await expect(dialog.getByText("Device", { exact: true }).locator("..").getByText("Unavailable")).toBeVisible();
   await expect(dialog.getByText("Firmware", { exact: true }).locator("..").getByText("Unavailable")).toBeVisible();
-  await dialog.getByRole("link", { name: /Runtime/ }).tap();
+  await dialog.getByRole("link", { name: /System Status/ }).tap();
   const runtime = page.locator("#usb-link");
   await expect(runtime.getByText("Device", { exact: true }).locator("..").getByText("Unavailable")).toBeVisible();
 });

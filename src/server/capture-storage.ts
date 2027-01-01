@@ -3,7 +3,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
-import { STORAGE_PAGE_SIZE } from "@/lib/capture-storage";
+import { STORAGE_BATCH_LIMIT, STORAGE_PAGE_SIZE } from "@/lib/capture-storage";
 import type { CaptureStorage, StorageAction, StorageCapture, StoragePreview, StorageResult } from "@/lib/capture-storage";
 import type { AudioCaptureModule } from "@/lib/types";
 import { CleanupConflict, stagedDelete } from "@/server/capture-storage-cleanup";
@@ -13,7 +13,7 @@ import { capacity, captureRoot, databaseUsage, scanTree } from "@/server/capture
 import { blockedReason, inspect, writing } from "@/server/capture-storage-media";
 import type { Inspection, Media } from "@/server/capture-storage-media";
 import { ArchiveTooLarge, makeArchive, type CaptureArchive } from "@/server/capture-storage-tar";
-import { appDbPath } from "@/server/db/client";
+import { appDbPath, sqliteDb } from "@/server/db/client";
 import { hackrfService } from "@/server/hackrf";
 
 export class StorageError extends Error {
@@ -190,4 +190,31 @@ export async function performAction(input: StorageAction): Promise<StorageResult
   } finally {
     state.busy = false;
   }
+}
+
+// The old per-module Clear button must not bypass the inventory's locks or
+// ownership checks. Require the exact same set under the final write lock.
+export async function clearActivityEvents(moduleId: AudioCaptureModule): Promise<void> {
+  if (state.busy) throw conflict();
+  state.busy = true;
+  try {
+    const list = () => sqliteDb.prepare("SELECT id FROM capture_sessions WHERE module=? ORDER BY id LIMIT ?")
+      .pluck().all(moduleId, STORAGE_BATCH_LIMIT + 1) as string[];
+    const ids = list();
+    if (ids.length > STORAGE_BATCH_LIMIT) throw conflict("Too many captures to clear at once. Review them in System Status.");
+    const checked = ids.length ? await select(ids, true) : null;
+    const warning = stagedDelete(checked?.media ?? [], () => {
+      if (JSON.stringify(list()) !== JSON.stringify(ids)) throw conflict();
+      if (checked) recheck(ids, checked.digest, checked.media, true);
+    }, () => {
+      if (ids.length && deleteRows(ids) !== ids.length) throw conflict();
+      sqliteDb.prepare("DELETE FROM burst_events WHERE module = ?").run(moduleId);
+      sqliteDb.prepare("DELETE FROM activity_events WHERE module = ?").run(moduleId);
+    });
+    if (warning) throw new StorageError(500, warning);
+  } catch (error) {
+    if (error instanceof StorageError && error.status === 500) throw error;
+    if (error instanceof CleanupConflict && error.residue) throw conflict("Staged files retained. Inspect capture storage before retrying.");
+    throw conflict("Activity not cleared. Check for protected, shared, active or incomplete captures in System Status.");
+  } finally { state.busy = false; }
 }

@@ -31,6 +31,7 @@ type ConfirmDialogProps = {
   open: boolean;
   title: string;
   description: string;
+  error?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   busy?: boolean;
@@ -42,6 +43,7 @@ export function ConfirmDialog({
   open,
   title,
   description,
+  error,
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   busy = false,
@@ -80,6 +82,7 @@ export function ConfirmDialog({
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-amber-200">Confirm Action</p>
           <h3 className="mt-2 text-xl font-semibold text-[var(--foreground)]">{title}</h3>
           <p className="mt-2 text-sm leading-6 text-[var(--muted-strong)]">{description}</p>
+          {error && <p role="alert" className="mt-3 text-sm text-rose-200">{error}</p>}
         </div>
 
         <div className="flex items-center justify-end gap-3 px-5 py-4">
