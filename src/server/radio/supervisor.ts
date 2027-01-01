@@ -95,12 +95,17 @@ class RadioSupervisor {
 
   private usbTest: { id: string; abort: AbortController } | null = null;
 
-  observeHardware(): HardwareStatus {
+  readHardware(identify = false): HardwareStatus {
     const busy = this.sessions.size > 0 || this.store.list().length > 0;
-    const status = hackrfService.getStatus(!busy && "identify");
+    const status = hackrfService.getStatus(identify && !busy && "identify");
     if (status.usbLink && busy && status.usbLink.testAvailability === "available") {
       status.usbLink.testAvailability = "busy";
     }
+    return status;
+  }
+
+  observeHardware(): HardwareStatus {
+    const status = this.readHardware(true);
     trackReceiverActivity((history) => {
       history.observeDevice(status.state);
       if (status.usbLink) history.observeUsbLink(status.usbLink);

@@ -12,15 +12,15 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const denied = authorizeApiRequest(request, { sensitive: true });
-  if (denied) return denied;
+  const authFailure = authorizeApiRequest(request, { sensitive: true });
+  if (authFailure) return authFailure;
   try {
-    const [{ radioSupervisor }, { hackrfService }, { aisService }, { adsbService }, { sqliteDb }, metrics] = await Promise.all([
-      import("@/server/radio/supervisor"), import("@/server/hackrf"), import("@/server/ais"), import("@/server/adsb"),
+    const [{ radioSupervisor }, { aisService }, { adsbService }, { sqliteDb }, metrics] = await Promise.all([
+      import("@/server/radio/supervisor"), import("@/server/ais"), import("@/server/adsb"),
       import("@/server/db/client"), hostMetrics(),
     ]);
     // Do not call observeHardware(): it may identify an idle radio and write USB history.
-    const hardware = hackrfService.getStatus(false);
+    const hardware = radioSupervisor.readHardware();
     const { sessions, listeners } = radioSupervisor.getDebugSnapshot();
     const simulator = isHackrfSimulatorEnabled();
     const sampledAt = Date.now();
