@@ -167,10 +167,11 @@ test("GET on a missing root is passive, and all public operations enforce token 
   await assert.rejects(access(root, constants.F_OK), { code: "ENOENT" });
 });
 
-for (const scenario of ["stale size", "oversized batch", "oversized file"] as const) {
+for (const scenario of ["stale size", "stale second file", "oversized batch", "oversized file"] as const) {
   test(`IQ digest preflight rejects ${scenario} before reading payloads on every path`, async (t) => {
     const mib = 1024 ** 2;
-    const sizes = scenario === "stale size" ? [4096 * mib]
+    const stale = scenario.startsWith("stale");
+    const sizes = scenario === "stale size" ? [4096 * mib] : scenario === "stale second file" ? [iq.length, 4096 * mib]
       : scenario === "oversized batch" ? [256 * mib, 256 * mib + 2] : [512 * mib + 2];
     const ids = sizes.map((_, i) => `check-budget-${i}`);
     const paths: string[] = [];
@@ -186,7 +187,7 @@ for (const scenario of ["stale size", "oversized batch", "oversized file"] as co
     const { ticket } = await preview(...ids);
     for (const [i, file] of paths.entries()) {
       await truncate(file, sizes[i]); // Sparse: no multi-GiB writes or reads needed.
-      update.run(scenario === "stale size" ? 80 * mib : sizes[i], digest, ids[i]);
+      update.run(stale && sizes[i] > 80 * mib ? 80 * mib : sizes[i], digest, ids[i]);
     }
     const sample = await fs.promises.open(paths[0], "r");
     const prototype = Object.getPrototypeOf(sample);
@@ -204,10 +205,15 @@ for (const scenario of ["stale size", "oversized batch", "oversized file"] as co
         responses.push({ status: response.status, reads, message: (await response.json()).message });
       }
       assert.deepEqual(responses.map(r => r.reads), [0, 0, 0, 0], "export, preview, delete, Clear");
-      assert.deepEqual(responses.map(r => r.status), [scenario === "stale size" ? 409 : 413, 409, 409, 409]);
-      if (scenario !== "stale size") {
+      assert.deepEqual(responses.map(r => r.status), [stale ? 409 : 413, 409, 409, 409]);
+      if (!stale) {
         assert.match(responses[1].message, /512 MiB/);
         assert.match(responses[3].message, /512 MiB/);
+      }
+      if (scenario === "oversized file") {
+        const page: CaptureStorage = await (await get("?module=morse")).json();
+        assert.match(page.captures[0].blockedReason ?? "", /512 MiB/);
+        assert.equal(page.captures[0].exportable, false);
       }
       assert.ok(ids.every(captureExists));
       for (const [i, file] of paths.entries()) assert.equal((await fs.promises.stat(file)).size, sizes[i]);
