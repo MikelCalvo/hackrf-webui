@@ -230,6 +230,88 @@ for (const scenario of ["stale size", "stale second file", "oversized batch", "o
   });
 }
 
+test("other users' recordings remain exportable but cannot be cleaned up", async (t) => {
+  const id = "imported-owner";
+  const file = await capture(id, { module: "maritime" });
+  const { ticket } = await preview(id);
+  // Model an effective account change without privileges or chown.
+  const other = (await fs.promises.stat(file)).uid === 0 ? 1000 : 0;
+  const account = t.mock.method(process, "geteuid", () => other);
+  try {
+    const page: CaptureStorage = await (await get("?module=maritime")).json();
+    const archive = await post({ action: "export", ids: [id] });
+    assert.equal(archive.status, 200);
+    assert.deepEqual(readTar(Buffer.from(await archive.arrayBuffer())).get("capture-1.wav"), wav);
+    assert.equal(page.captures[0].exportable, true);
+    assert.match(page.captures[0].blockedReason ?? "", /owner|owned/i);
+    assert.equal((await post({ action: "preview", ids: [id] })).status, 409);
+    assert.equal((await remove([id], ticket)).status, 409);
+    assert.equal((await legacy("maritime")).status, 409);
+    assert.ok(captureExists(id));
+    assert.deepEqual(await readFile(file), wav);
+  } finally {
+    account.mock.restore();
+    db.prepare("DELETE FROM capture_sessions WHERE id=?").run(id);
+    await rm(file, { force: true });
+  }
+});
+
+for (const action of ["delete", "clear"] as const) {
+  test(`${action} checks every original's owner under lock before moving the first file`, async (t) => {
+    const ids = [`owner-${action}-a`, `owner-${action}-b`];
+    const first = await capture(ids[0], { module: "maritime" });
+    const second = await capture(ids[1], { module: "maritime" });
+    const { ticket } = await preview(...ids);
+    const stat = fs.lstatSync;
+    const linkFile = fs.linkSync;
+    const imported = stat(second, { bigint: true });
+    const matches = (s: fs.BigIntStats) => s.dev === imported.dev && s.ino === imported.ino;
+    db.exec(`CREATE TRIGGER reject_import BEFORE DELETE ON capture_sessions
+      WHEN OLD.module = 'maritime' BEGIN SELECT RAISE(ABORT, 'fixture trigger'); END`);
+    // Only the second inode appears foreign at the synchronous pre-move check.
+    // Linux permits linking the service's probe but can refuse this original.
+    let observed = 0;
+    let denied = 0;
+    const ownership = t.mock.method(fs, "lstatSync", ((name: fs.PathLike, options: fs.StatOptions) => {
+      const s = stat(name, options);
+      if (s && typeof s.ino === "bigint" && matches(s as fs.BigIntStats)) {
+        observed++;
+        s.uid = BigInt(imported.uid === BigInt(0) ? 1000 : 0);
+      }
+      return s;
+    }) as typeof fs.lstatSync);
+    const policy = t.mock.method(fs, "linkSync", (from: fs.PathLike, to: fs.PathLike) => {
+      if (matches(stat(from, { bigint: true }))) {
+        denied++;
+        throw Object.assign(new Error("protected hardlinks"), { code: "EPERM" });
+      }
+      linkFile(from, to);
+    });
+    const moves = t.mock.method(fs, "renameSync");
+    syncBuiltinESMExports();
+    try {
+      const refused = action === "delete" ? await remove(ids, ticket) : await legacy("maritime");
+      assert.equal(refused.status, 409);
+      assert.ok(observed > 0);
+      assert.ok(ids.every(captureExists));
+      assert.deepEqual({ moves: moves.mock.callCount(), denied, original: fs.existsSync(second) },
+        { moves: 0, denied: 0, original: true });
+      for (const file of [first, second]) {
+        assert.deepEqual(await readFile(file), wav);
+        assert.deepEqual(await readdir(path.dirname(file)), [path.basename(file)]);
+      }
+    } finally {
+      moves.mock.restore();
+      policy.mock.restore();
+      ownership.mock.restore();
+      syncBuiltinESMExports();
+      db.exec("DROP TRIGGER reject_import");
+      for (const id of ids) db.prepare("DELETE FROM capture_sessions WHERE id=?").run(id);
+      for (const file of [first, second]) await rm(path.dirname(file), { recursive: true, force: true });
+    }
+  });
+}
+
 test("legacy Clear explains the batch limit instead of blaming locks on healthy recordings", async () => {
   const ids = Array.from({ length: 26 }, (_, n) => `limit-test-${n}`);
   const names = [];
