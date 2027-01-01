@@ -76,10 +76,10 @@ export function buildSafeStatusReport(status: SystemStatus) {
       availableBytes: count(host.availableBytes),
       temperatureC: finite(host.temperatureC),
       uptimeSeconds: finite(host.uptimeSeconds, 0),
+      mainsOnline: bool(host.mainsOnline),
       battery: battery ? {
         percent: finite(battery.percent, 0, 100),
         state: member(battery.state, ["charging", "discharging", "full", "idle", "unknown"]),
-        online: bool(battery.online),
       } : null,
     },
     hardware: {

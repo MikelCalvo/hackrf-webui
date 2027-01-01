@@ -37,5 +37,5 @@ export type StorageAction =
   | { action: "export"; ids: string[] }
   | { action: "preview"; ids: string[] }
   | { action: "delete"; ids: string[]; ticket: string };
-export type StoragePreview = { ticket: string; bytes: number; files: number; count: number; expiresAt: number };
+export type StoragePreview = { ticket: string; bytes: number; files: number; count: number; expiresAt: number; validForMs: number };
 export type StorageResult = { count: number; warning?: string };

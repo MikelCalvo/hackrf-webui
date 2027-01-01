@@ -28,28 +28,26 @@ async function devices(root: string, family: string, pattern: RegExp) {
   } catch { return []; }
 }
 
-async function batteryStatus(root: string): Promise<HostMetrics["battery"]> {
+async function powerStatus(root: string): Promise<Pick<HostMetrics, "battery" | "mainsOnline">> {
   const supplies = await devices(root, "power_supply", /./);
   const types = await Promise.all(supplies.map(async dir => ({
     dir, type: await text(dir, "type"), scope: await text(dir, "scope"),
   })));
   const system = types.filter(({ scope }) => scope !== "Device");
+  const mains = await Promise.all(system.filter(({ type }) => type === "Mains").map(({ dir }) => text(dir, "online")));
+  const mainsOnline = mains.includes("1") ? true : mains.length && mains.every(value => value === "0") ? false : null;
   const batteries = system.filter(({ type }) => type === "Battery");
   for (const { dir } of batteries) {
     if (await text(dir, "present") === "0") continue;
-    const [capacity, status, mains] = await Promise.all([
-      text(dir, "capacity"), text(dir, "status"),
-      Promise.all(system.filter(({ type }) => type === "Mains").map(({ dir }) => text(dir, "online"))),
-    ]);
-    const online = mains.includes("1") ? true : mains.length && mains.every(value => value === "0") ? false : null;
-    return {
+    const [capacity, status] = await Promise.all([text(dir, "capacity"), text(dir, "status")]);
+    const battery: HostMetrics["battery"] = {
       percent: /^\d{1,3}$/.test(capacity) && Number(capacity) <= 100 ? Number(capacity) : null,
       state: status === "Charging" ? "charging" : status === "Discharging" ? "discharging" :
         status === "Full" ? "full" : status === "Not charging" ? "idle" : "unknown",
-      online,
     };
+    return { mainsOnline, battery };
   }
-  return null;
+  return { mainsOnline, battery: null };
 }
 
 async function cpuTemperature(root: string) {
@@ -78,12 +76,12 @@ async function cpuTemperature(root: string) {
 }
 
 export async function readLinuxMetrics(root = "/") {
-  const [battery, temperatureC, meminfo] = await Promise.all([
-    batteryStatus(root), cpuTemperature(root), text(root, "proc/meminfo"),
+  const [power, temperatureC, meminfo] = await Promise.all([
+    powerStatus(root), cpuTemperature(root), text(root, "proc/meminfo"),
   ]);
   const kib = /^MemAvailable:\s+(\d+) kB$/m.exec(meminfo)?.[1];
   const bytes = Number(kib) * 1024;
-  return { battery, temperatureC, availableBytes: Number.isSafeInteger(bytes) ? bytes : null };
+  return { ...power, temperatureC, availableBytes: Number.isSafeInteger(bytes) ? bytes : null };
 }
 
 let baseline: { time: CpuTime; cores: number; at: number } | null = null;
@@ -97,7 +95,7 @@ async function sampleHost(at: number) {
   baseline = { time, cores: cpus.length, at };
   const totalBytes = os.totalmem() || null;
   const metrics = process.platform === "linux" ? await readLinuxMetrics()
-    : { availableBytes: os.freemem(), temperatureC: null, battery: null };
+    : { availableBytes: os.freemem(), temperatureC: null, mainsOnline: null, battery: null };
   const host: HostMetrics = {
     ...metrics, uptimeSeconds: Math.floor(os.uptime()), cpuPercent: cpuPercent(previous, time), totalBytes,
     availableBytes: totalBytes && metrics.availableBytes !== null && metrics.availableBytes <= totalBytes ? metrics.availableBytes : null,

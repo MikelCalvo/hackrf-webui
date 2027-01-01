@@ -143,7 +143,7 @@ function saveTicket(ids: string[], digest: string) {
   const ticket = randomUUID();
   const expiresAt = now + TTL;
   state.tickets.set(ticket, { ids, digest, expiresAt });
-  return { ticket, expiresAt };
+  return { ticket, expiresAt, validForMs: TTL };
 }
 
 export async function performAction(input: StorageAction): Promise<StorageResult | StoragePreview | CaptureArchive> {
@@ -196,12 +196,14 @@ export async function performAction(input: StorageAction): Promise<StorageResult
 // ownership checks. Require the exact same set under the final write lock.
 export async function clearActivityEvents(moduleId: AudioCaptureModule): Promise<void> {
   if (state.busy) throw conflict();
+  const list = () => sqliteDb.prepare("SELECT id FROM capture_sessions WHERE module=? ORDER BY id LIMIT ?")
+    .pluck().all(moduleId, STORAGE_BATCH_LIMIT + 1) as string[];
+  const ids = list();
+  if (ids.length > STORAGE_BATCH_LIMIT) {
+    throw conflict(`Activity not cleared. Select batches of up to ${STORAGE_BATCH_LIMIT} recordings in System Status.`);
+  }
   state.busy = true;
   try {
-    const list = () => sqliteDb.prepare("SELECT id FROM capture_sessions WHERE module=? ORDER BY id LIMIT ?")
-      .pluck().all(moduleId, STORAGE_BATCH_LIMIT + 1) as string[];
-    const ids = list();
-    if (ids.length > STORAGE_BATCH_LIMIT) throw conflict("Too many captures to clear at once. Review them in System Status.");
     const checked = ids.length ? await select(ids, true) : null;
     const warning = stagedDelete(checked?.media ?? [], () => {
       if (JSON.stringify(list()) !== JSON.stringify(ids)) throw conflict();

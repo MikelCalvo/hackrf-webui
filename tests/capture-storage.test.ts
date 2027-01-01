@@ -151,18 +151,6 @@ function readTar(bytes: Buffer): Map<string, Buffer> {
   return result;
 }
 
-test("legacy Clear explains the batch limit instead of blaming locks on healthy recordings", async () => {
-  const ids = Array.from({ length: 26 }, (_, n) => `limit-test-${n}`);
-  const names = [];
-  for (const id of ids) names.push(await capture(id, { module: "airband" }));
-  const result = await legacy("airband");
-  assert.equal(result.status, 409);
-  assert.match((await result.json()).message, /25.*System Status/i);
-  assert.ok(ids.every(captureExists));
-  for (const name of names) assert.deepEqual(await readFile(name), wav);
-  for (const id of ids) db.prepare("DELETE FROM capture_sessions WHERE id=?").run(id);
-  for (const name of names) await rm(name);
-});
 test("GET on a missing root is passive, and all public operations enforce token and Origin", async () => {
   assert.equal((await get("", new Headers())).status, 401);
   assert.equal((await get(`?apiToken=${token}`, new Headers())).status, 401);
@@ -178,6 +166,18 @@ test("GET on a missing root is passive, and all public operations enforce token 
   await assert.rejects(access(root, constants.F_OK), { code: "ENOENT" });
 });
 
+test("legacy Clear explains the batch limit instead of blaming locks on healthy recordings", async () => {
+  const ids = Array.from({ length: 26 }, (_, n) => `limit-test-${n}`);
+  const names = [];
+  for (const id of ids) names.push(await capture(id, { module: "airband" }));
+  const result = await legacy("airband");
+  assert.equal(result.status, 409);
+  assert.match((await result.json()).message, /25.*System Status/i);
+  assert.ok(ids.every(captureExists));
+  for (const name of names) assert.deepEqual(await readFile(name), wav);
+  for (const id of ids) db.prepare("DELETE FROM capture_sessions WHERE id=?").run(id);
+  for (const name of names) await rm(name);
+});
 test("inventory reports full totals, filters, date-ordered pages, and safe file issues", async () => {
   const maps = await temporaryMaps();
   await mkdir(root, { recursive: true });

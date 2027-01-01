@@ -7,7 +7,8 @@ export type HostMetrics = {
   availableBytes: number | null;
   temperatureC: number | null;
   uptimeSeconds: number | null;
-  battery: { percent: number | null; state: "charging" | "discharging" | "full" | "idle" | "unknown"; online: boolean | null } | null;
+  mainsOnline: boolean | null;
+  battery: { percent: number | null; state: "charging" | "discharging" | "full" | "idle" | "unknown" } | null;
 };
 
 export type ReceiverActivity = {

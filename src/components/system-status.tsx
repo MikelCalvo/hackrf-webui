@@ -155,6 +155,7 @@ function Host({ sample, history }: { sample: Status | null; history: HostSample[
   const host = sample?.host;
   const memory = host ? memoryUsage(host) : null;
   const battery = host?.battery;
+  const mains = host?.mainsOnline == null ? null : host.mainsOnline ? "External power connected" : "External power disconnected";
   const rows = [
     { key: "cpu", label: "CPU load", value: measure(finite(host?.cpuPercent, 0, 100), "%"), detail: sample ? `${sample.cpus} logical CPUs` : null, range: [0, 100] },
     { key: "ram", label: "RAM used", value: measure(memory?.percent ?? null, "%"), detail: memory && host?.totalBytes ? `${decimal.format(memory.usedBytes / 1024 ** 3)} / ${decimal.format(host.totalBytes / 1024 ** 3)} GiB` : null, range: [0, 100] },
@@ -174,8 +175,8 @@ function Host({ sample, history }: { sample: Status | null; history: HostSample[
       </dl>
       <dl className="ss-facts ss-host-facts">
         <Metric label="Uptime">{duration(finite(host?.uptimeSeconds, 0))}</Metric>
-        <Metric label="Power">{battery ? `${battery.state === "unknown" ? "Battery state unknown" : pretty(battery.state)}${battery.percent === null ? "" : ` · ${measure(finite(battery.percent, 0, 100), "%")}`}` : unavailable}
-          {battery?.online != null && <small>{battery.online ? "External power connected" : "External power disconnected"}</small>}</Metric>
+        <Metric label="Power">{battery ? `${battery.state === "unknown" ? "Battery state unknown" : pretty(battery.state)}${battery.percent === null ? "" : ` · ${measure(finite(battery.percent, 0, 100), "%")}`}` : mains ?? unavailable}
+          {battery && mains && <small>{mains}</small>}</Metric>
       </dl>
       <div className="ss-host-runtime">
         <span>{sample ? `${({ linux: "Linux", darwin: "macOS", win32: "Windows" } as Record<string, string>)[sample.platform] ?? sample.platform} ${sample.release} · ${sample.arch}` : "OS unavailable"}</span>

@@ -131,7 +131,7 @@ function CaptureRow({ capture, selected, disabled, select, protect }: {
   </li>;
 }
 
-type Confirmation = { preview: StoragePreview; ids: string[]; scope: string; inventory: string };
+type Confirmation = { deadline: number; preview: StoragePreview; ids: string[]; scope: string; inventory: string };
 
 export function StoragePanel({ onWarning }: { onWarning: (message: string | null) => void }) {
   const labelId = useId();
@@ -228,7 +228,7 @@ export function StoragePanel({ onWarning }: { onWarning: (message: string | null
     if (!confirmation) return;
     const element = dialog.current;
     element?.showModal();
-    const timer = window.setTimeout(() => setExpired(true), Math.max(0, confirmation.preview.expiresAt - Date.now()));
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, confirmation.deadline - performance.now()));
     return () => { window.clearTimeout(timer); if (element?.open) element.close(); };
   }, [confirmation]);
 
@@ -268,6 +268,9 @@ export function StoragePanel({ onWarning }: { onWarning: (message: string | null
     setActionError("");
     setStatus("");
     let resync = operation.action !== "preview";
+    // Bound the local countdown conservatively by the full round trip. Only
+    // the issuing server decides whether the ticket is still valid.
+    const requestedAt = performance.now();
     try {
       const response = await checkResponse(await apiFetch(STORAGE_ENDPOINT, {
         method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
@@ -279,10 +282,11 @@ export function StoragePanel({ onWarning }: { onWarning: (message: string | null
       } else if (operation.action === "preview") {
         const preview = await response.json() as StoragePreview;
         if (controller.signal.aborted) return;
-        if (!preview.ticket || preview.count !== operation.ids.length || !Number.isFinite(preview.expiresAt) || preview.expiresAt <= Date.now()) {
+        const deadline = requestedAt + preview.validForMs;
+        if (!preview.ticket || preview.count !== operation.ids.length || !Number.isFinite(deadline) || deadline <= performance.now()) {
           throw new Error("Cleanup preview is unavailable or has expired. Preview again.");
         }
-        const next = { preview, ids: operation.ids, scope: queryScope, inventory: inventoryKey(inventory) };
+        const next = { preview, deadline, ids: operation.ids, scope: queryScope, inventory: inventoryKey(inventory) };
         ticket.current = next;
         setExpired(false);
         setConfirmation(next);
@@ -315,7 +319,7 @@ export function StoragePanel({ onWarning }: { onWarning: (message: string | null
 
   function confirmDelete() {
     const saved = ticket.current;
-    if (!saved || !inventory || expired || Date.now() >= saved.preview.expiresAt || saved.scope !== queryScope ||
+    if (!saved || !inventory || expired || performance.now() >= saved.deadline || saved.scope !== queryScope ||
       saved.inventory !== inventoryKey(inventory) || saved.ids.length !== picked.length ||
       !saved.ids.every(id => picked.some(row => row.id === id)) || !canPreview) return;
     void perform({ action: "delete", ids: saved.ids, ticket: saved.preview.ticket });
