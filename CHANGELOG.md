@@ -4,6 +4,8 @@ All notable changes to `hackrf-webui` are tracked here.
 
 ## Unreleased
 
+## 1.5.0 - 2027-01-01
+
 - FM shows live RDS from the station you are receiving: short name (PS), RadioText, program type, alternative frequencies and RT+ song tags when the broadcaster sends them. It never renames a preset or changes the catalog. [How RDS works](docs/runtime.md#live-fm-rds).
 - Scan 87.5 to 108 MHz from the band explorer while a station is playing. Audio pauses during the scan and returns to your station when it ends or you cancel. Listen to what it found or compare two completed scans. Results are signals confirmed on that pass, not a complete station list.
 - The FM list keeps catalog stations and your presets alongside what your receiver actually picked up. Reception history is grouped by receiver area and stores no RadioText, song tags or precise positions. See [reception history and band scans](docs/runtime.md#fm-reception-history-and-band-scans).
