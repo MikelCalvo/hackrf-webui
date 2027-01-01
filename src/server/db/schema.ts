@@ -133,6 +133,14 @@ export const captureSessions = sqliteTable(
   }),
 );
 
+export const captureProtection = sqliteTable("capture_protection", {
+  captureSessionId: text("capture_session_id")
+    .primaryKey()
+    .notNull()
+    .references(() => captureSessions.id, { onDelete: "cascade" }),
+  protectedAtMs: integer("protected_at_ms").notNull().default(0),
+});
+
 export const captureFiles = sqliteTable(
   "capture_files",
   {

@@ -10,6 +10,7 @@ import {
   listActivityEvents,
 } from "@/server/activity-events";
 import { authorizeApiRequest } from "@/server/api/auth";
+import { jsonMessage, noStoreHeaders } from "@/server/api/response";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -90,6 +91,8 @@ export async function DELETE(request: NextRequest): Promise<Response> {
     return Response.json({ message: "Invalid or missing module." }, { status: 400 });
   }
 
-  clearActivityEvents(moduleId);
-  return new Response(null, { status: 204 });
+  if (!clearActivityEvents(moduleId)) {
+    return jsonMessage("This module has protected recordings. Unlock them in System Status before clearing activity.", 409);
+  }
+  return new Response(null, { status: 204, headers: noStoreHeaders() });
 }
