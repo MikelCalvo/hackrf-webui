@@ -45,6 +45,7 @@ test("db:migrate initializes the schema and is idempotent on a fresh database", 
           "app_settings",
           "burst_events",
           "capture_files",
+          "capture_protection",
           "capture_reviews",
           "capture_sessions",
           "capture_tags",
@@ -62,7 +63,7 @@ test("db:migrate initializes the schema and is idempotent on a fresh database", 
       const migrationCount = sqlite
         .prepare("SELECT COUNT(*) AS count FROM __app_migrations")
         .get() as { count: number };
-      assert.equal(migrationCount.count, 9);
+      assert.equal(migrationCount.count, 10);
     } finally {
       sqlite.close();
     }
@@ -99,6 +100,10 @@ test("db:migrate upgrades an occupied eight-migration database without changing 
         INSERT INTO station_favorites (module, freq_hz, source_id, label, folder_id, notes, color, position)
         VALUES ('fm', 99300000, 'manual:993', 'Manual name', 'favorites', 'Keep me', 'cyan', 0)
       `).run();
+      before.exec(`INSERT INTO capture_sessions (id,module,reason,status,started_at_ms,created_at_ms,updated_at_ms)
+        VALUES ('old','pmr','manual','saved',1,1,1);
+        INSERT INTO capture_reviews (capture_session_id,status,priority,notes,created_at_ms,updated_at_ms)
+        VALUES ('old','kept','normal','preserved',1,1)`);
       assert.equal(before.prepare("SELECT count(*) AS count FROM __app_migrations").pluck().get(), 8);
     } finally {
       before.close();
@@ -106,12 +111,14 @@ test("db:migrate upgrades an occupied eight-migration database without changing 
 
     const first = await migrate(dbPath);
     assert.match(first.stdout, /applied 0008_fm_history\.sql/);
+    assert.match(first.stdout, /applied 0009_capture_protection\.sql/);
     const second = await migrate(dbPath);
     assert.match(second.stdout, /no new migrations/);
 
-    const after = new Database(dbPath, { readonly: true });
+    const after = new Database(dbPath);
     try {
-      assert.equal(after.prepare("SELECT count(*) AS count FROM __app_migrations").pluck().get(), 9);
+      after.pragma("foreign_keys = ON");
+      assert.equal(after.prepare("SELECT count(*) AS count FROM __app_migrations").pluck().get(), 10);
       assert.equal(after.prepare("SELECT count(*) AS count FROM __app_migrations WHERE applied_at_ms = 1").pluck().get(), 8);
       assert.deepEqual(after.prepare("SELECT * FROM station_folders").get(), {
         id: "favorites", name: "My stations", name_key: "my stations",
@@ -121,6 +128,13 @@ test("db:migrate upgrades an occupied eight-migration database without changing 
       });
       assert.equal(after.prepare("SELECT count(*) AS count FROM fm_receptions").pluck().get(), 0);
       assert.equal(after.prepare("SELECT count(*) AS count FROM fm_scans").pluck().get(), 0);
+      assert.equal(after.prepare("SELECT count(*) FROM capture_protection").pluck().get(), 0);
+      const lock = after.prepare("INSERT INTO capture_protection (capture_session_id) VALUES (?)");
+      lock.run("old");
+      assert.throws(() => lock.run("absent"), { code: "SQLITE_CONSTRAINT_FOREIGNKEY" });
+      assert.deepEqual(after.prepare("SELECT status, notes FROM capture_reviews").get(), { status: "kept", notes: "preserved" });
+      after.prepare("DELETE FROM capture_protection WHERE capture_session_id = ?").run("old");
+      assert.equal(after.prepare("SELECT count(*) FROM capture_reviews").pluck().get(), 1);
       assert.deepEqual(after.pragma("foreign_key_check"), []);
     } finally {
       after.close();
