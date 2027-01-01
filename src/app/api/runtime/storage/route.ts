@@ -69,7 +69,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!action) return jsonMessage("Invalid storage action or selection.");
   try {
     const result = await performAction(action);
-    if (result instanceof Uint8Array) return new Response(result, { headers: noStoreHeaders({
+    if ("stream" in result) return new Response(result.stream, { headers: noStoreHeaders({
       "Content-Type": "application/x-tar", "Content-Disposition": 'attachment; filename="captures.tar"',
       "Content-Length": String(result.byteLength), "X-Content-Type-Options": "nosniff",
     }) });

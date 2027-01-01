@@ -263,7 +263,7 @@ export function StoragePanel() {
     try {
       const response = await checkResponse(await apiFetch(STORAGE_ENDPOINT, {
         method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(operation), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]),
+        body: JSON.stringify(operation), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(operation.action === "export" ? 600_000 : 120_000)]),
       }), "Capture operation failed");
       if (operation.action === "export") {
         if (!controller.signal.aborted) await downloadArchive(response);
@@ -357,7 +357,7 @@ export function StoragePanel() {
               void perform({ action: "preview", ids: picked.map(row => row.id) });
             }}>Preview cleanup</button>
           </div>
-          {!!picked.length && <p>{!canExport && "Export requires all selected captures to have exportable media. "}{!canPreview && "Cleanup requires writable storage and all selected captures to be eligible."}</p>}
+          {!!picked.length && <p>Export includes WAV, IQ and recording metadata (512 MiB per archive). {!canExport && "Export requires all selected captures to have exportable media. "}{!canPreview && "Cleanup requires writable storage and all selected captures to be eligible."}</p>}
         </div>
         {inventory.captures.length > 0 ? <ul className="cs-rows" aria-label="Captures on this page">
           {inventory.captures.map(capture => <CaptureRow key={capture.id} capture={capture} selected={selected.includes(capture.id)} disabled={disabled}
@@ -381,7 +381,7 @@ export function StoragePanel() {
       {confirmation && <>
         <dl className="cs-recovery"><div><dt>Estimated recovery</dt><dd>{bytes(confirmation.preview.bytes)}</dd></div>
           <div><dt>Selection</dt><dd>{plural(confirmation.preview.files, "file")} · {plural(confirmation.preview.count, "capture")}</dd></div></dl>
-        <p>This permanently deletes the selected captures and their eligible files. Unlinked files are not included.</p>
+        <p>This permanently deletes the selected files, reviews, tags, transcripts and analysis. Unlinked files are not included.</p>
         {expired && <p role="alert" className="cs-error">Preview expired. Cancel and preview again.</p>}
         <div className="cs-dialog-actions">
           <button type="button" className="cs-button" autoFocus disabled={pending === "delete"} onClick={() => closePreview(true)}>Cancel</button>

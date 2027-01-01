@@ -12,7 +12,7 @@ import type { CaptureFile, Session } from "@/server/capture-storage-db";
 import { capacity, captureRoot, databaseUsage, scanTree } from "@/server/capture-storage-fs";
 import { blockedReason, inspect, writing } from "@/server/capture-storage-media";
 import type { Inspection, Media } from "@/server/capture-storage-media";
-import { ArchiveTooLarge, makeArchive } from "@/server/capture-storage-tar";
+import { ArchiveTooLarge, makeArchive, type CaptureArchive } from "@/server/capture-storage-tar";
 import { appDbPath } from "@/server/db/client";
 import { hackrfService } from "@/server/hackrf";
 
@@ -146,7 +146,7 @@ function saveTicket(ids: string[], digest: string) {
   return { ticket, expiresAt };
 }
 
-export async function performAction(input: StorageAction): Promise<StorageResult | StoragePreview | Uint8Array<ArrayBuffer>> {
+export async function performAction(input: StorageAction): Promise<StorageResult | StoragePreview | CaptureArchive> {
   if (state.busy) throw conflict("Another storage operation is in progress. Try again after it completes.");
   state.busy = true;
   const ids = [...input.ids].sort();
@@ -169,9 +169,9 @@ export async function performAction(input: StorageAction): Promise<StorageResult
     }
     const { selection, digest, identity, media } = await select(ids, input.action !== "export");
     if (input.action === "export") {
-      const archive = await makeArchive(selection);
-      recheck(ids, digest, media, false);
-      return archive;
+      const validate = () => recheck(ids, digest, media, false);
+      validate();
+      return makeArchive(selection, validate);
     }
     if (input.action === "preview") {
       recheck(ids, digest, media, true);
@@ -184,7 +184,7 @@ export async function performAction(input: StorageAction): Promise<StorageResult
     return warning ? { count: ids.length, warning } : { count: ids.length };
   } catch (error) {
     if (error instanceof StorageError) throw error;
-    if (error instanceof ArchiveTooLarge) throw new StorageError(413, "Capture archive exceeds the 32 MiB limit. Export a smaller selection.");
+    if (error instanceof ArchiveTooLarge) throw new StorageError(413, "Capture archive exceeds the 512 MiB limit. Export a smaller selection.");
     if (error instanceof CleanupConflict && error.residue) throw conflict("Cleanup stopped without deleting capture records, but some files could not be restored. Staged files were retained; inspect storage before retrying.");
     throw conflict();
   } finally {

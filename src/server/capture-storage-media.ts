@@ -22,9 +22,10 @@ function fileLocation(session: Session, row: CaptureFile) {
     : row.kind === "raw_iq" && row.format === "cs8" ? "cs8" : null;
   if (!ext) return null;
   const parts = relative.split("/");
-  // The recorder uses the stream ID for the directory, not the capture UUID.
-  // Accept pre-linkage layouts only if owned by the capture UUID itself.
-  const owner = session.stream_id ?? session.id;
+  // Older recordings used stream-<epoch> and predate stream_id. Require
+  // independent agreement with the linked burst, never infer from a filename.
+  const legacy = session.legacy_owner;
+  const owner = session.stream_id ?? (legacy && /^stream-\d{13}$/.test(legacy) ? legacy : session.id);
   const leaf = parts[5];
   if (!validId(owner) || parts.length !== 6 || parts[3] !== session.module || parts[4] !== owner
     || !/^\d{4}$/.test(parts[0]) || !/^(?:0[1-9]|1[0-2])$/.test(parts[1]) || !/^(?:0[1-9]|[12]\d|3[01])$/.test(parts[2])
@@ -122,5 +123,5 @@ export function blockedReason(session: Session, checked: Inspection, activeStrea
 
 export function writing(session: Session, activeStream: string | null): boolean {
   return (session.status !== "saved" && session.status !== "completed") || session.ended_at_ms === null
-    || (activeStream !== null && (session.stream_id === activeStream || session.id === activeStream)) || session.busy === 1;
+    || (activeStream !== null && (session.stream_id === activeStream || session.legacy_owner === activeStream || session.id === activeStream)) || session.busy === 1;
 }

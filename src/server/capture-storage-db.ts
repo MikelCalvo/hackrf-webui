@@ -20,6 +20,7 @@ export type Session = {
   ended_at_ms: number | null;
   freq_hz: number | null;
   stream_id: string | null;
+  legacy_owner: string | null;
   activity_event_id: string | null;
   burst_event_id: string | null;
   radio_session_id: string | null;
@@ -45,11 +46,16 @@ export type CaptureFile = {
 
 const sessionSql = `SELECT c.id, c.module, c.status, c.started_at_ms, c.ended_at_ms, c.freq_hz, c.stream_id,
   c.activity_event_id, c.burst_event_id, c.radio_session_id, c.updated_at_ms,
+  CASE WHEN c.stream_id IS NULL AND json_valid(c.metadata_json) AND json_valid(b.metadata_json)
+    AND b.activity_event_id = c.activity_event_id AND b.module = c.module
+    THEN CASE WHEN json_extract(c.metadata_json, '$.sessionId') = json_extract(b.metadata_json, '$.sessionId')
+      THEN json_extract(c.metadata_json, '$.sessionId') END END AS legacy_owner,
   coalesce(r.status, 'pending') AS review, r.updated_at_ms AS review_updated, p.protected_at_ms,
   EXISTS(SELECT 1 FROM analysis_jobs j WHERE j.capture_session_id = c.id
     AND j.status NOT IN ('completed','completed_no_text','completed_partial','failed','cancelled','skipped')) AS busy
   FROM capture_sessions c LEFT JOIN capture_reviews r ON r.capture_session_id = c.id
-  LEFT JOIN capture_protection p ON p.capture_session_id = c.id`;
+  LEFT JOIN capture_protection p ON p.capture_session_id = c.id
+  LEFT JOIN burst_events b ON b.id = c.burst_event_id`;
 
 export function sessions(ids?: string[]): Session[] {
   if (ids) return sqliteDb.prepare(`${sessionSql} WHERE c.id IN (${marks(ids)}) ORDER BY c.id`).all(...ids) as Session[];

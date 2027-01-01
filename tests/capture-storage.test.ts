@@ -482,3 +482,16 @@ test("large IQ recordings export as bounded chunks without buffering the archive
   await consumer.cancel();
   assert.equal((await post({ action: "protect", ids: [id], protected: true })).status, 200);
 });
+
+test("export aborts before the TAR trailer if recording bytes change while the consumer is reading", async () => {
+  const id = "change-mid-export";
+  const file = await capture(id);
+  const res = await post({ action: "export", ids: [id] });
+  const reader = res.body!.getReader();
+  assert.ok((await reader.read()).value?.length);
+  const changed = Buffer.from(wav);
+  changed[44] ^= 0x7f;
+  await writeFile(file, changed);
+  await assert.rejects(async () => { while (!(await reader.read()).done) { /* drain */ } }, /could not be exported/);
+  assert.ok(captureExists(id));
+});
