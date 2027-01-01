@@ -147,4 +147,36 @@ test("status GET protects telemetry, counts real connections, reads scoped event
     await radioSupervisor.stopSession(session.id);
   }
   assert.deepEqual((await read()).sessions, []);
+  for (const kind of ["ais", "adsb"] as const) {
+    const replay = await radioSupervisor.createSession(kind === "ais" ? { kind, module: kind } : { kind, module: kind });
+    try {
+      const sample = await read();
+      assert.equal(sample.sessions[0].module, kind);
+      assert.equal(sample.clients, 0);
+      assert.equal(sample.hardware.usbLink?.testAvailability, "busy", "managed replay reserves the receiver too");
+    } finally { await radioSupervisor.stopSession(replay.id); }
+  }
+});
+
+test("degraded USB, low power, decoder errors and saturation have separate actionable alerts", async () => {
+  const { currentAlerts, receiverActivity, publicHardware } = await statusModule();
+  const base: SystemStatus = {
+    sampledAt: now, version: "test", node: "test", platform: "linux", arch: "x64", release: "test", cpus: 2,
+    host: { uptimeSeconds: 1000, totalBytes: 1000, availableBytes: 720, cpuPercent: 25, temperatureC: 42,
+      battery: { percent: 9, state: "discharging", online: false } },
+    simulator: false, replay: false, sessions: [receiverActivity(fm, stream, now)], clients: 1,
+    hardware: publicHardware({ state: "connected", serial: "sensitive", activeStream: stream, product: "HackRF One",
+      firmware: "v2.1.0", hardware: "r10", binaryPath: "/secret/path", message: "sensitive",
+      binaryAvailable: true, cliAvailable: true, ffmpegAvailable: true,
+      usbLink: { source: "usb", state: "degraded", speedMbps: 12, testAvailability: "unavailable",
+        sampleRateHz: null, nominalBytesPerSecond: null } }),
+    adsb: "error", ais: "stopped", alerts: [], events: [], historyAvailable: true,
+  };
+  const alerts = currentAlerts(base);
+  assert.deepEqual(alerts.map(x => x.module).sort(), ["adsb", "fm", "host", "usb"]);
+  assert.ok(alerts.every(x => x.advice && x.atMs === now));
+  assert.equal(alerts.find(x => x.module === "host")?.severity, "error");
+  assert.doesNotMatch(JSON.stringify(base), /secret|sensitive/);
+  base.host.battery = { percent: 9, state: "charging", online: true };
+  assert.ok(!currentAlerts(base).some(x => x.module === "host"));
 });
