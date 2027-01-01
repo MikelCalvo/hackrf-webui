@@ -198,9 +198,10 @@ function paintedText(page: Page) {
       const fill = start < 0 ? backdrop : paint(backdrop, styles.slice(start));
       const style = styles[styles.length - 1];
       const fade = (rgb: number[]) => rgb.map((c, i) => c * dim + backdrop[i] * (1 - dim));
-      const [light, dark] = [luminance(fade(over(channels(style.color), fill))), luminance(fade(fill))].sort((a, b) => b - a);
-      return [{ text: text.slice(0, 48), px: parseFloat(style.fontSize), contrast: Math.round((light + 0.05) / (dark + 0.05) * 10) / 10,
-        unavailable: el.matches(":disabled"), cursor: style.cursor }];
+      const ink = over(channels(style.color), fill);
+      const ratio = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      return [{ text: text.slice(0, 48), px: parseFloat(style.fontSize), contrast: ratio(luminance(fade(ink)), luminance(fade(fill))),
+        undimmed: ratio(luminance(ink), luminance(fill)), unavailable: el.matches(":disabled"), cursor: style.cursor }];
     });
   });
 }
@@ -217,12 +218,11 @@ for (const width of [1280, 320]) {
 
     // Nothing selected: Clear, Export, Preview and both page buttons are unavailable.
     const idle = await paintedText(page);
-    const available = idle.find(row => row.text === "Refresh storage");
     const unavailable = idle.filter(row => row.unavailable);
     expect(unavailable.map(row => row.text)).toEqual(expect.arrayContaining(["Clear", "Export selected", "Preview cleanup", "Next page"]));
     expect.soft(idle.filter(row => row.px < 13 || row.contrast < 4.5)).toEqual([]);
-    // Readable, yet never mistaken for something you can press.
-    expect.soft(unavailable.filter(row => row.cursor !== "not-allowed" || row.contrast > available!.contrast * 0.75).map(row => row.text)).toEqual([]);
+    // Compare each action with its own full-opacity colors, including the tinted export button.
+    expect.soft(unavailable.filter(row => row.cursor !== "not-allowed" || row.contrast > row.undimmed * 0.75).map(row => row.text)).toEqual([]);
 
     // A kept recording in the selection: highlighted rows, the explanation and a blocked cleanup.
     await list.getByRole("checkbox", { name: /PMR/ }).check();
@@ -315,9 +315,15 @@ test("protects independently of review, exports exact selected tar bytes and ref
     expect(await readFile(await download.path())).toEqual(archive(sent!.ids));
     await expect.poll(() => state.gets.length, { timeout: 1_500 }).toBeGreaterThan(getsBeforeDownload);
     await expect(exportButton).toBeDisabled();
+    const checkbox = kept.getByRole("checkbox");
+    await expect(checkbox).toBeDisabled();
+    expect(await checkbox.evaluate(el => [el, el.closest("label")!].map(node => getComputedStyle(node).cursor)))
+      .toEqual(["not-allowed", "not-allowed"]);
   } finally {
     releaseRefresh();
   }
+  await expect(kept.getByRole("checkbox")).toBeEnabled();
+  await expect(kept.getByRole("checkbox")).toHaveCSS("cursor", "pointer");
   await list.getByRole("button", { name: "Select page" }).click();
   await expect(exportButton).toBeDisabled();
   await expect(list.getByRole("button", { name: "Preview cleanup" })).toBeDisabled();
