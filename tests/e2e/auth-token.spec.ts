@@ -99,6 +99,9 @@ test.describe("Token-protected release smoke", () => {
     const runtimeResponse = await page.goto("/runtime");
     expect(runtimeResponse?.ok()).toBe(true);
     await expect(page.getByRole("heading", { name: "Runtime diagnostics" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "System Status" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Capture storage" })).toBeVisible();
+    await page.getByRole("button", { name: "Refresh diagnostics" }).click();
     await expect(page.getByText("API token: on")).toBeVisible();
     await expect(page.getByText("Replay: on")).toBeVisible();
 

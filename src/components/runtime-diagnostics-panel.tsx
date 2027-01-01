@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { CommandPaletteTrigger } from "@/components/command-palette";
+import { StoragePanel } from "@/components/capture-storage";
 import { SystemStatus } from "@/components/system-status";
 import { UsbDiagnostics } from "@/components/usb-diagnostics";
 import { useUsbStatus } from "@/components/usb-status";
@@ -156,7 +157,7 @@ export function RuntimeDiagnosticsPanel() {
 
         <SystemStatus />
         <UsbDiagnostics />
-        {/* STORAGE_PANEL */}
+        <StoragePanel />
 
         <section className="ss-panel ss-diagnostics" aria-labelledby="runtime-diagnostics-heading">
           <div className="ss-diagnostics-heading">
