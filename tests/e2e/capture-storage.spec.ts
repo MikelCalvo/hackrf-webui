@@ -174,6 +174,77 @@ test("summarizes storage, estimates duration and remembers the low-space thresho
   await expect(panel.getByText(/Low space: less than/)).toHaveCount(0);
 });
 
+// Each visible label with the size and contrast actually painted, dimming of unavailable controls included.
+function paintedText(page: Page) {
+  return panelFor(page).evaluate(panel => {
+    const channels = (value: string) => {
+      const [r = 0, g = 0, b = 0, a = 1] = (value.match(/[\d.]+/g) ?? []).map(Number);
+      return { rgb: [r, g, b], a };
+    };
+    const over = (top: { rgb: number[]; a: number }, below: number[]) => top.rgb.map((c, i) => c * top.a + below[i] * (1 - top.a));
+    const luminance = (rgb: number[]) => rgb.map(c => c / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    return [...panel.querySelectorAll<HTMLElement>("*")].flatMap(el => {
+      const own = [...el.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent?.trim()).filter(Boolean).join(" ");
+      const text = el instanceof HTMLSelectElement ? el.selectedOptions[0]?.text ?? "" : own;
+      if (!text || el instanceof HTMLOptionElement || !el.checkVisibility({ visibilityProperty: true })) return [];
+      const styles: CSSStyleDeclaration[] = [];
+      for (let node: Element | null = el; node; node = node.parentElement) styles.unshift(getComputedStyle(node));
+      // A dimmed control fades its label and its fill together into whatever lies behind it.
+      const start = styles.findIndex(style => Number(style.opacity) < 1);
+      const dim = styles.reduce((total, style) => total * Number(style.opacity), 1);
+      const paint = (from: number[], list: CSSStyleDeclaration[]) => list.reduce((below, style) => over(channels(style.backgroundColor), below), from);
+      const backdrop = paint([255, 255, 255], start < 0 ? styles : styles.slice(0, start));
+      const fill = start < 0 ? backdrop : paint(backdrop, styles.slice(start));
+      const style = styles[styles.length - 1];
+      const fade = (rgb: number[]) => rgb.map((c, i) => c * dim + backdrop[i] * (1 - dim));
+      const [light, dark] = [luminance(fade(over(channels(style.color), fill))), luminance(fade(fill))].sort((a, b) => b - a);
+      return [{ text: text.slice(0, 48), px: parseFloat(style.fontSize), contrast: Math.round((light + 0.05) / (dark + 0.05) * 10) / 10,
+        unavailable: el.matches(":disabled"), cursor: style.cursor }];
+    });
+  });
+}
+
+for (const width of [1280, 320]) {
+  test(`dates, sizes, reasons and unavailable actions stay readable at ${width}px`, async ({ page, baseURL }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await fixture(page, undefined, baseURL);
+    await open(page);
+    const list = controlsFor(page);
+    const dialog = page.getByRole("dialog", { name: "Confirm capture cleanup" });
+    await expect(list.getByRole("listitem")).toHaveCount(4);
+    const hardToRead = async () => (await paintedText(page)).filter(row => row.px < 13 || row.contrast < 4.5);
+
+    // Nothing selected: Clear, Export, Preview and both page buttons are unavailable.
+    const idle = await paintedText(page);
+    const available = idle.find(row => row.text === "Refresh storage");
+    const unavailable = idle.filter(row => row.unavailable);
+    expect(unavailable.map(row => row.text)).toEqual(expect.arrayContaining(["Clear", "Export selected", "Preview cleanup", "Next page"]));
+    expect.soft(idle.filter(row => row.px < 13 || row.contrast < 4.5)).toEqual([]);
+    // Readable, yet never mistaken for something you can press.
+    expect.soft(unavailable.filter(row => row.cursor !== "not-allowed" || row.contrast > available!.contrast * 0.75).map(row => row.text)).toEqual([]);
+
+    // A kept recording in the selection: highlighted rows, the explanation and a blocked cleanup.
+    await list.getByRole("checkbox", { name: /PMR/ }).check();
+    await list.getByRole("checkbox", { name: /Airband/ }).check();
+    await expect(list.getByText(/Cleanup requires writable storage/)).toBeVisible();
+    await expect(list.getByRole("button", { name: "Preview cleanup" })).toBeDisabled();
+    expect.soft(await hardToRead()).toEqual([]);
+    await noOverflow(page);
+
+    // The confirmation, and the same dialog once its preview has expired.
+    await list.getByRole("checkbox", { name: /Airband/ }).uncheck();
+    await list.getByRole("button", { name: "Preview cleanup" }).click();
+    await expect(dialog).toBeVisible();
+    expect.soft(await hardToRead()).toEqual([]);
+    await page.clock.fastForward(61_000);
+    await expect(dialog.getByRole("alert")).toContainText("Preview expired");
+    await expect(dialog.getByRole("button", { name: "Delete 1 capture" })).toBeDisabled();
+    expect.soft(await hardToRead()).toEqual([]);
+    await noOverflow(page);
+  });
+}
+
 test("survives denied preference storage and distinguishes missing, read-only, partial and empty on 320px", async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 320, height: 760 });
   await page.addInitScript(key => {
