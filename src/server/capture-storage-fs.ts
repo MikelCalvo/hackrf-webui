@@ -101,6 +101,13 @@ export const sameMedia = (left: BigIntStats, right: BigIntStats) =>
   left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs;
 export const regularMedia = (stat: BigIntStats) => stat.isFile() && stat.nlink === SINGLE_LINK && Number.isSafeInteger(Number(stat.size));
 
+// Directory write access permits a rename even when Linux protected_hardlinks
+// would deny restoring that inode. Only admit our own files for cleanup.
+export function ownsMedia(stat: BigIntStats): boolean {
+  const uid = process.geteuid?.();
+  return uid !== undefined && stat.uid === BigInt(uid);
+}
+
 export async function openMedia(parent: FileHandle, leaf: string): Promise<FileHandle> {
   const name = fdPath(parent.fd, leaf);
   // Check before opening (e.g. device nodes), then check the descriptor as well.

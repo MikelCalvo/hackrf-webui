@@ -3,7 +3,7 @@ import "server-only";
 import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, renameSync, rmdirSync, unlinkSync, constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 
-import { anchoredDirSync, directoryIdentity, fdPath, fileIdentity, regularMedia, sameMedia } from "@/server/capture-storage-fs";
+import { anchoredDirSync, directoryIdentity, fdPath, fileIdentity, ownsMedia, regularMedia, sameMedia } from "@/server/capture-storage-fs";
 import type { Media } from "@/server/capture-storage-media";
 import { sqliteDb } from "@/server/db/client";
 
@@ -11,9 +11,8 @@ export class CleanupConflict extends Error {
   constructor(public readonly residue: boolean) { super("Recording cleanup could not be completed."); }
 }
 
-// A safe rollback must be able to restore a name without replacing a file
-// created in the meantime. Verify that contract on every destination before
-// moving any original, including on removable filesystems without hard links.
+// This probe checks the filesystem, not permissions on individual inodes.
+// Validate every original's owner as well, before moving the first one.
 function verifyRollback(directory: number, stage: number) {
   const probe = fdPath(stage, ".probe");
   const target = fdPath(directory, `.vault-check-${randomUUID()}`);
@@ -58,14 +57,14 @@ export function stagedDelete(media: Media[], admit: () => void, commit: () => vo
         }
       }
       const current = lstatSync(fdPath(group.directory, file.leaf), { bigint: true });
-      if (!regularMedia(current) || fileIdentity(current) !== file.identity) throw new CleanupConflict(false);
+      if (!regularMedia(current) || !ownsMedia(current) || fileIdentity(current) !== file.identity) throw new CleanupConflict(false);
     }
     for (const file of media) {
       const group = dirs.get(file.parent)!;
       const source = fdPath(group.directory, file.leaf);
       const target = fdPath(group.stage, file.leaf);
       const before = lstatSync(source, { bigint: true });
-      if (!regularMedia(before) || fileIdentity(before) !== file.identity) throw new CleanupConflict(false);
+      if (!regularMedia(before) || !ownsMedia(before) || fileIdentity(before) !== file.identity) throw new CleanupConflict(false);
       renameSync(source, target);
       // Record the move before any fallible postcondition check so rollback can attempt restoration.
       const moved = { media: file, identity: "" };

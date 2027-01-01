@@ -224,6 +224,6 @@ export async function clearActivityEvents(moduleId: AudioCaptureModule): Promise
     if (error instanceof StorageError && error.status === 500) throw error;
     if (error instanceof DigestLimitExceeded) throw conflict(`Activity not cleared. ${digestLimitMessage}`);
     if (error instanceof CleanupConflict && error.residue) throw conflict("Staged files retained. Inspect capture storage before retrying.");
-    throw conflict("Activity not cleared. Check for protected, shared, active or incomplete captures in System Status.");
+    throw conflict("Activity not cleared. Check System Status for protected, shared, active or incomplete captures, or files owned by another account.");
   } finally { state.busy = false; }
 }

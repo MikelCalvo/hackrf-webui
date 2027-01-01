@@ -7,10 +7,10 @@ import path from "node:path";
 import type { StorageCapture } from "@/lib/capture-storage";
 import { hasExclusiveOwner } from "@/server/capture-storage-db";
 import type { CaptureFile, Session } from "@/server/capture-storage-db";
-import { anchoredDir, captureRoot, directoryIdentity, fdPath, fileIdentity, missing, openMedia, regularMedia, safeRelative } from "@/server/capture-storage-fs";
+import { anchoredDir, captureRoot, directoryIdentity, fdPath, fileIdentity, missing, openMedia, ownsMedia, regularMedia, safeRelative } from "@/server/capture-storage-fs";
 
 export type Media = { row: CaptureFile; parent: string; leaf: string; directory: string; identity: string; size: number; ext: "wav" | "cs8" };
-export type Inspection = { issue: StorageCapture["issue"]; media: Media[]; linked: boolean };
+export type Inspection = { issue: StorageCapture["issue"]; media: Media[]; linked: boolean; owned: boolean };
 
 const component = /^[A-Za-z0-9_-]{1,128}$/;
 export const validId = (id: unknown): id is string => typeof id === "string" && component.test(id);
@@ -35,7 +35,7 @@ function fileLocation(session: Session, row: CaptureFile) {
 
 export async function inspect(session: Session, rows: CaptureFile[],
   links: ReadonlyMap<string, ReadonlySet<string>> | null): Promise<Inspection> {
-  const result: Inspection = { issue: rows.length ? null : "incomplete", media: [], linked: links === null };
+  const result: Inspection = { issue: rows.length ? null : "incomplete", media: [], linked: links === null, owned: true };
   if (rows.length > 2) return { ...result, issue: "unsafe" };
   const paths = new Set(rows.map(({ relative_path }) => relative_path));
   const setIssue = (issue: NonNullable<StorageCapture["issue"]>) => {
@@ -58,6 +58,7 @@ export async function inspect(session: Session, rows: CaptureFile[],
           const stats = await handle.stat({ bigint: true });
           const size = Number(stats.size);
           if (!regularMedia(stats)) { setIssue("unsafe"); continue; }
+          if (!ownsMedia(stats)) result.owned = false;
           if (row.byte_size !== size || size < (ext === "wav" ? 46 : 2) || size % 2 !== 0) setIssue("incomplete");
           if (row.sha256 !== null && !/^[\da-f]{64}$/i.test(row.sha256)) setIssue("unsafe");
           if (ext === "wav" && size >= 44 && !result.issue) {
@@ -142,6 +143,7 @@ export function blockedReason(session: Session, checked: Inspection, activeStrea
   if (writing(session, activeStream)) return "Recording or analysis is still active.";
   if (checked.issue) return "Recording is missing, incomplete, or unsafe.";
   if (checked.linked) return "Recording is shared, linked to evidence, or its ownership could not be verified.";
+  if (!checked.owned) return "Only files owned by the WebUI account can be safely removed.";
   return null;
 }
 
