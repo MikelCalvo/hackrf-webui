@@ -11,7 +11,7 @@ function sample(sampledAt = epoch): SystemStatus {
   const usbAlert = { atMs: epoch - 56_000, module: "usb", severity: "warning", title: "USB link below High-speed", advice: "Connect the receiver directly to a High-speed USB port." } as const;
   return {
     sampledAt, version: "1.4.0", node: "v24.22.2", platform: "linux", arch: "x64", release: "6.12.8-arch1-1", cpus: 8,
-    host: { cpuPercent: 23, totalBytes: 16 * 1024 ** 3, availableBytes: 9 * 1024 ** 3, temperatureC: 52.3, uptimeSeconds: 45618, battery: { percent: 73, online: true, state: "charging" } },
+    host: { cpuPercent: 23, totalBytes: 16 * 1024 ** 3, availableBytes: 9 * 1024 ** 3, temperatureC: 52.3, uptimeSeconds: 45618, mainsOnline: true, battery: { percent: 73, state: "charging" } },
     simulator: false, replay: false, clients: 2, ais: "stopped", adsb: "running",
     hardware: { state: "connected", product: "HackRF One", hardware: "r9", firmware: "2024.02.1", usbLink: {
       state: "degraded", source: "usb", speedMbps: 12, sampleRateHz: 2_400_000, nominalBytesPerSecond: 4_800_000, testAvailability: "unavailable", testUnavailableReason: "insufficient-bandwidth",
@@ -233,4 +233,15 @@ test("legacy diagnostics stay folded and only probe on explicit refresh", async 
   await expect(diagnostics(page).getByText("/synthetic/captures")).toBeHidden();
   await page.clock.runFor(12_000);
   expect(probes).toBe(1);
+});
+
+test("external power is shown without a battery", async ({ page }) => {
+  const data = sample();
+  data.host = { ...data.host, mainsOnline: true, battery: null };
+  await coherentUsbFixture(page);
+  await page.route(endpoint, route => route.fulfill({ json: data }));
+  await page.goto("/runtime");
+  await expect(host(page)).toContainText("External power connected", { timeout: 3500 });
+  await expect(host(page)).not.toContainText("Charging");
+  await expect(host(page)).not.toContainText("Battery state unknown");
 });

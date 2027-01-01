@@ -163,7 +163,7 @@ test("degraded USB, low power, decoder errors and saturation have separate actio
   const base: SystemStatus = {
     sampledAt: now, version: "test", node: "test", platform: "linux", arch: "x64", release: "test", cpus: 2,
     host: { uptimeSeconds: 1000, totalBytes: 1000, availableBytes: 720, cpuPercent: 25, temperatureC: 42,
-      battery: { percent: 9, state: "discharging", online: false } },
+      mainsOnline: false, battery: { percent: 9, state: "discharging" } },
     simulator: false, replay: false, sessions: [receiverActivity(fm, stream, now)], clients: 1,
     hardware: publicHardware({ state: "connected", serial: "sensitive", activeStream: stream, product: "HackRF One",
       firmware: "v2.1.0", hardware: "r10", binaryPath: "/secret/path", message: "sensitive",
@@ -177,6 +177,7 @@ test("degraded USB, low power, decoder errors and saturation have separate actio
   assert.ok(alerts.every(x => x.advice && x.atMs === now));
   assert.equal(alerts.find(x => x.module === "host")?.severity, "error");
   assert.doesNotMatch(JSON.stringify(base), /secret|sensitive/);
-  base.host.battery = { percent: 9, state: "charging", online: true };
+  base.host.mainsOnline = true;
+  base.host.battery = { percent: 9, state: "charging" };
   assert.ok(!currentAlerts(base).some(x => x.module === "host"));
 });

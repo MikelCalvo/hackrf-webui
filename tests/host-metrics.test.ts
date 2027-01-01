@@ -53,18 +53,20 @@ test("Linux reads MemAvailable, package temperature and mains independently of U
   put(supply + "mouse/capacity", "100");
   assert.deepEqual(await readLinuxMetrics(root), {
     availableBytes: 32_000 * 1024, temperatureC: 45.3,
-    battery: { percent: 0, state: "discharging", online: false },
+    mainsOnline: false, battery: { percent: 0, state: "discharging" },
   });
   put(supply + "AC/online", "1");
   put(supply + "BAT0/status", "Charging");
   put(supply + "BAT0/capacity", "76");
-  assert.deepEqual((await readLinuxMetrics(root)).battery, { percent: 76, state: "charging", online: true });
+  const charging = await readLinuxMetrics(root);
+  assert.equal(charging.mainsOnline, true);
+  assert.deepEqual(charging.battery, { percent: 76, state: "charging" });
 });
 
 test("missing sensors, peripheral batteries and invalid numbers never appear as server readings", async (t) => {
   const { readLinuxMetrics } = await metrics();
   const { root, put } = fixture(t);
-  const unavailable = { availableBytes: null, temperatureC: null, battery: null };
+  const unavailable = { availableBytes: null, temperatureC: null, mainsOnline: null, battery: null };
   assert.deepEqual(await readLinuxMetrics(root), unavailable);
   put("sys/class/thermal/thermal_zone0/type", "cpu-thermal");
   put("sys/class/thermal/thermal_zone0/temp", "-273150");
@@ -80,5 +82,24 @@ test("missing sensors, peripheral batteries and invalid numbers never appear as 
   put("sys/class/power_supply/BAT0/capacity", "105");
   put("sys/class/power_supply/BAT0/status", "unknown private data");
   assert.deepEqual(await readLinuxMetrics(root), { ...unavailable, temperatureC: 51,
-    battery: { percent: null, state: "unknown", online: null } });
+    battery: { percent: null, state: "unknown" } });
+});
+
+test("mains stays observable independently of a missing or removed laptop battery", async (t) => {
+  const { readLinuxMetrics } = await metrics();
+  const { root, put } = fixture(t);
+  const dir = "sys/class/power_supply/";
+  put(dir + "AC/type", "Mains");
+  put(dir + "AC/online", "1");
+  const plugged = await readLinuxMetrics(root);
+  assert.equal(plugged.battery, null);
+  assert.equal(plugged.mainsOnline, true);
+  put(dir + "BAT0/type", "Battery");
+  put(dir + "BAT0/present", "0");
+  put(dir + "AC/online", "0");
+  const unplugged = await readLinuxMetrics(root);
+  assert.equal(unplugged.battery, null);
+  assert.equal(unplugged.mainsOnline, false);
+  put(dir + "AC/online", "?");
+  assert.equal((await readLinuxMetrics(root)).mainsOnline, null);
 });

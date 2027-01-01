@@ -23,7 +23,7 @@ const diagnostics = {
 // Also isolate the status console once StoragePanel is mounted by its owner.
 const systemStatus = {
   sampledAt, version: "0.0.0", node: "v24.22.2", platform: "linux", arch: "x64", release: "0.0.0", cpus: 2,
-  host: { cpuPercent: null, totalBytes: null, availableBytes: null, temperatureC: null, uptimeSeconds: null, battery: null },
+  host: { cpuPercent: null, totalBytes: null, availableBytes: null, temperatureC: null, uptimeSeconds: null, mainsOnline: null, battery: null },
   simulator: true, replay: true, hardware: { state: "disconnected", product: "", hardware: "", firmware: "", usbLink: null },
   sessions: [], clients: 0, ais: "stopped", adsb: "stopped", alerts: [], events: [], historyAvailable: false,
 } satisfies SystemStatus;
@@ -116,7 +116,7 @@ async function fixture(page: Page, initial = baseCaptures(), baseURL?: string) {
       if (state.exportTooBig) return route.fulfill({ status: 413, json: { message: "Export too large. Select fewer captures." } });
       return route.fulfill({ headers: { "content-type": "application/x-tar", "content-disposition": "attachment; filename=captures.tar" }, body: archive(action.ids) });
     }
-    if (action.action === "preview") return route.fulfill({ json: { ticket: "fixture-ticket", bytes: 125_000_000 * action.ids.length, files: 2 * action.ids.length, count: action.ids.length, expiresAt: sampledAt + 95_000 } });
+    if (action.action === "preview") return route.fulfill({ json: { ticket: "fixture-ticket", bytes: 125_000_000 * action.ids.length, files: 2 * action.ids.length, count: action.ids.length, expiresAt: sampledAt + 60_000, validForMs: 60_000 } });
     if (action.action === "delete" && state.deleteConflict) return route.fulfill({ status: 409, json: { message: "Capture inventory changed. Preview again." } });
     if (action.action === "delete") state.captures = state.captures.filter(row => !action.ids.includes(row.id));
     if (action.action === "protect") state.captures = state.captures.map(row => action.ids.includes(row.id)
@@ -275,10 +275,11 @@ test("deletes only behind a separate confirmation bound to the preview and recov
   await expect(dialog).not.toBeVisible();
   await expect(preview).toBeFocused();
   expect(state.posts).toHaveLength(1);
+  await page.clock.fastForward(10_000);
   await preview.click();
   await expect(dialog).toBeVisible();
   const getCount = state.gets.length;
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(51_000);
   expect(state.gets).toHaveLength(getCount);
   state.deleteConflict = true;
   await dialog.getByRole("button", { name: "Delete 1 capture" }).click();
@@ -305,7 +306,7 @@ test("does not submit an expired preview", async ({ page, baseURL }) => {
   const dialog = page.getByRole("dialog", { name: "Confirm capture cleanup" });
   const remove = dialog.getByRole("button", { name: "Delete 1 capture" });
   await expect(remove).toBeEnabled();
-  await page.clock.fastForward(96_000);
+  await page.clock.fastForward(61_000);
   await expect(dialog.getByText(/Preview expired/)).toBeVisible();
   await expect(remove).toBeDisabled();
   expect(state.posts.map(action => action.action)).toEqual(["preview"]);
@@ -360,4 +361,19 @@ test("a delayed inventory cannot replace a newer query", async ({ page, baseURL 
   } finally {
     release();
   }
+});
+
+test("cleanup confirmation uses elapsed time even with a skewed browser clock", async ({ page, baseURL }) => {
+  const state = await fixture(page, undefined, baseURL);
+  await page.clock.install({ time: sampledAt + 90_000 });
+  await page.goto("/runtime");
+  const list = controlsFor(page);
+  await list.getByRole("checkbox", { name: /PMR/ }).check();
+  await list.getByRole("button", { name: "Preview cleanup" }).click();
+  const prompt = page.getByRole("dialog", { name: "Confirm capture cleanup" });
+  const remove = prompt.getByRole("button", { name: "Delete 1 capture" });
+  await expect(remove).toBeEnabled({ timeout: 3500 });
+  await page.clock.setSystemTime(sampledAt + 300_000);
+  await remove.click();
+  await expect.poll(() => state.posts.map(op => op.action)).toEqual(["preview", "delete"]);
 });

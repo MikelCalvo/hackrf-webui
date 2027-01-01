@@ -17,7 +17,7 @@ const session: ReceiverActivity = {
 const base: SystemStatus = {
   sampledAt: Date.parse("2027-01-01T10:02:00.000Z"), version: "1.4.0", node: "v24.22.2", platform: "linux", arch: "x64", release: "6.12.8-arch1-1", cpus: 8,
   simulator: false, replay: true,
-  host: { cpuPercent: 0, totalBytes: 1024, availableBytes: 768, temperatureC: null, uptimeSeconds: 100, battery: { percent: 45, state: "charging", online: true } },
+  host: { cpuPercent: 0, totalBytes: 1024, availableBytes: 768, temperatureC: null, uptimeSeconds: 100, mainsOnline: true, battery: { percent: 45, state: "charging" } },
   hardware: { state: "connected", product: "Fixture receiver", hardware: "test revision", firmware: "test firmware", usbLink: {
     state: "high-speed", source: "usb", speedMbps: 480, sampleRateHz: 8_000_000, nominalBytesPerSecond: 16_000_000, testAvailability: "busy",
   } },
@@ -31,7 +31,7 @@ test("export uses an exact positive list, excludes frequencies and texts, and pr
   assert.deepEqual(report, {
     schemaVersion: 1, sampledAt: base.sampledAt, version: "1.4.0", node: "v24.22.2", platform: "linux", arch: "x64", release: "6.12.8-arch1-1", cpus: 8,
     simulator: false, replay: true,
-    host: { cpuPercent: 0, totalBytes: 1024, availableBytes: 768, temperatureC: null, uptimeSeconds: 100, battery: { percent: 45, state: "charging", online: true } },
+    host: { cpuPercent: 0, totalBytes: 1024, availableBytes: 768, temperatureC: null, uptimeSeconds: 100, mainsOnline: true, battery: { percent: 45, state: "charging" } },
     hardware: { state: "connected", usbLink: { state: "high-speed", source: "usb", speedMbps: 480, testAvailability: "busy" } },
     sessions: [{ module: "fm", state: "active", durationSeconds: (base.sampledAt - Date.parse(session.startedAt)) / 1000,
       lna: 0, vga: 12, audioGain: 1, snrDb: 20.5, levelDbfs: -24, clipRate: 0, rds: "decoded", scanning: false, recording: false }],
@@ -45,7 +45,7 @@ test("invalid wire values never escape as free strings or structured values", ()
   const bad = {
     ...base, node: `v24.22.2-${malicious}`, version: "1.2.3\n", release: `6.12.8-${malicious}`, platform: malicious, arch: malicious,
     clients: malicious, simulator: { value: malicious }, ais: malicious, hardware: { ...base.hardware, state: malicious, usbLink: null },
-    host: { ...base.host, cpuPercent: malicious, battery: { state: malicious, percent: Infinity, online: malicious } },
+    host: { ...base.host, cpuPercent: malicious, mainsOnline: malicious, battery: { state: malicious, percent: Infinity } },
     sessions: [{ ...session, rds: malicious, audioGain: malicious, scanning: malicious }, { ...session, module: malicious }],
     alerts: [{ module: "usb", severity: malicious, title: malicious }],
   } as unknown as SystemStatus;
@@ -54,6 +54,7 @@ test("invalid wire values never escape as free strings or structured values", ()
   assert.deepEqual([report.node, report.version, report.release, report.platform, report.arch], [null, null, null, null, null]);
   assert.equal(report.host.cpuPercent, null);
   assert.equal(report.host.battery?.percent, null);
+  assert.equal(report.host.mainsOnline, null);
   assert.equal(report.sessions.length, 1);
   assert.equal(report.sessions[0].rds, null);
   assert.equal(report.alerts.length, 0);
