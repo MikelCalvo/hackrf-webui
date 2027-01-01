@@ -167,6 +167,63 @@ test("GET on a missing root is passive, and all public operations enforce token 
   await assert.rejects(access(root, constants.F_OK), { code: "ENOENT" });
 });
 
+for (const scenario of ["stale size", "oversized batch", "oversized file"] as const) {
+  test(`IQ digest preflight rejects ${scenario} before reading payloads on every path`, async (t) => {
+    const mib = 1024 ** 2;
+    const sizes = scenario === "stale size" ? [4096 * mib]
+      : scenario === "oversized batch" ? [256 * mib, 256 * mib + 2] : [512 * mib + 2];
+    const ids = sizes.map((_, i) => `check-budget-${i}`);
+    const paths: string[] = [];
+    const update = db.prepare("UPDATE capture_files SET byte_size=?, sha256=? WHERE capture_session_id=?");
+    const digest = createHash("sha256").update(iq).digest("hex");
+    for (const id of ids) {
+      record(id, { module: "morse" });
+      const rel = relative(id, "cs8", "morse");
+      paths.push(await store(rel, iq));
+      fileRow(id, rel, iq.length, "raw_iq", "cs8");
+      update.run(iq.length, digest, id);
+    }
+    const { ticket } = await preview(...ids);
+    for (const [i, file] of paths.entries()) {
+      await truncate(file, sizes[i]); // Sparse: no multi-GiB writes or reads needed.
+      update.run(scenario === "stale size" ? 80 * mib : sizes[i], digest, ids[i]);
+    }
+    const sample = await fs.promises.open(paths[0], "r");
+    const prototype = Object.getPrototypeOf(sample);
+    await sample.close();
+    // These are IQ-only sessions. Watch the real file read boundary rather than
+    // mistaking a refusal *after* hashing a whole file for a bounded refusal.
+    let reads = 0;
+    const trap = t.mock.method(prototype, "read", () => { reads++; throw new Error("Unexpected payload read"); });
+    try {
+      const responses = [];
+      for (const request of [() => post({ action: "export", ids }), () => post({ action: "preview", ids }),
+        () => remove(ids, ticket), () => legacy("morse")]) {
+        reads = 0;
+        const response = await request();
+        responses.push({ status: response.status, reads, message: (await response.json()).message });
+      }
+      assert.deepEqual(responses.map(r => r.reads), [0, 0, 0, 0], "export, preview, delete, Clear");
+      assert.deepEqual(responses.map(r => r.status), [scenario === "stale size" ? 409 : 413, 409, 409, 409]);
+      if (scenario !== "stale size") {
+        assert.match(responses[1].message, /512 MiB/);
+        assert.match(responses[3].message, /512 MiB/);
+      }
+      assert.ok(ids.every(captureExists));
+      for (const [i, file] of paths.entries()) assert.equal((await fs.promises.stat(file)).size, sizes[i]);
+    } finally {
+      trap.mock.restore();
+      for (const [i, file] of paths.entries()) {
+        await truncate(file, iq.length);
+        update.run(iq.length, digest, ids[i]);
+      }
+      assert.equal((await remove(ids, ticket)).status, 409);
+      const fresh = await preview(...ids);
+      assert.equal((await remove(ids, fresh.ticket)).status, 200);
+    }
+  });
+}
+
 test("legacy Clear explains the batch limit instead of blaming locks on healthy recordings", async () => {
   const ids = Array.from({ length: 26 }, (_, n) => `limit-test-${n}`);
   const names = [];
