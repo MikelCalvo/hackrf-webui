@@ -4,6 +4,9 @@ All notable changes to `hackrf-webui` are tracked here.
 
 ## Unreleased
 
+- FM **Station details** keep **Current reception** in place while you listen. With a weak signal the block used to disappear and come back each time its SNR estimate dropped out, moving everything below it. It now shows a dash until the next estimate.
+- An empty **Reception history** says that nothing has been saved at that frequency and what it takes to save it, instead of reading like a broken link.
+
 ## 1.5.0 - 2027-01-01
 
 - FM shows live RDS from the station you are receiving: short name (PS), RadioText, program type, alternative frequencies and RT+ song tags when the broadcaster sends them. It never renames a preset or changes the catalog. [How RDS works](docs/runtime.md#live-fm-rds).

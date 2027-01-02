@@ -160,6 +160,62 @@ test("filters, tunes and saves discoveries alongside outside-catalog favorites",
   await expect(list(page).locator("[data-station-id]")).toHaveCount(2);
 });
 
+test("keeps live reception in place while the SNR estimate comes and goes", async ({ page, feed }) => {
+  // Native WFM frame shape: 128 bins over 2 MHz. 0.5 is the background, so a
+  // channel at 0.5 is a weak station with nothing to estimate.
+  const frame = (channel: number): Partial<FmSessionSnapshot> => {
+    const updatedAt = new Date().toISOString();
+    return { updatedAt, spectrum: { updatedAt, centerFreqHz: 88_000_000, spanHz: 2_000_000, peakIndex: 64,
+      bins: Array.from({ length: 128 }, (_, bin) => Math.abs(bin - 64) * 15_625 <= 90_000 ? channel : 0.5) } };
+  };
+  const snr = detailsLive(page).locator("dl > div").filter({ hasText: "Current est. SNR" }).locator("dd");
+  const watch = (ms: number) => page.evaluate((duration) => new Promise<{ missing: number; tops: number[]; values: string[] }>((resolve) => {
+    const tops = new Set<number>();
+    const values = new Set<string>();
+    const started = performance.now();
+    let missing = 0;
+    const step = () => {
+      const live = document.querySelector("section[aria-label='Current RDS']");
+      const history = document.querySelector("section[aria-label='Reception history']");
+      if (live) values.add(/\d/.test(live.querySelector("dl > div:last-child dd")?.textContent ?? "") ? "estimate" : "dash");
+      else missing++;
+      if (history) tops.add(Math.round(history.getBoundingClientRect().top));
+      if (performance.now() - started < duration) requestAnimationFrame(step);
+      else resolve({ missing, tops: [...tops], values: [...values].sort() });
+    };
+    step();
+  }), ms);
+  await page.goto("/fm");
+  await preset(page).getByRole("button", { name: "Select Radio Nervion" }).click();
+  await expect.poll(() => feed.clients.size).toBeGreaterThan(0);
+  let sent = 0;
+  const timer = setInterval(() => feed.publish(frame(sent++ % 2 ? 0.5 : 0.75)), 250);
+  try {
+    await expect(snr).toHaveText(/^\d+\.\d dB$/);
+    expect(await watch(2500)).toEqual({ missing: 0, tops: [expect.any(Number)], values: ["dash", "estimate"] });
+  } finally { clearInterval(timer); }
+  // The reading expires without new frames. The station is still tuned.
+  await expect(snr).toHaveText("—", { timeout: 4000 });
+  await discovered(page).click();
+  await expect(detailsLive(page)).toHaveCount(0);
+});
+
+test("explains an empty reception history", async ({ page, feed }) => {
+  await page.goto("/fm");
+  await expect.poll(() => feed.reads.includes(site.key)).toBe(true);
+  await list(page).getByRole("button", { name: "Select Euskadi Irratia", exact: true }).click();
+  await expect(detailsHistory(page)).toContainText("No reception saved at this frequency.");
+  await expect(detailsHistory(page)).toContainText("est. SNR of at least 8 dB");
+  await preset(page).getByRole("button", { name: "Select Radio Nervion" }).click();
+  await expect(detailsHistory(page)).toContainText("23.5 dB");
+  await expect(detailsHistory(page)).not.toContainText("No reception saved");
+  // A saved frequency with no station at this site never links to history.
+  await filter(page).selectOption("favorites");
+  await list(page).getByRole("button", { name: "Select Outside catalog favorite", exact: true }).click();
+  await expect(detailsHistory(page)).toContainText("No reception history linked to this entry.");
+  await expect(detailsHistory(page)).not.toContainText("est. SNR");
+});
+
 test("a preset with no city cannot hide a local discovery", async ({ page, feed }) => {
   await page.goto("/fm");
   await expect(discovered(page)).toBeVisible();

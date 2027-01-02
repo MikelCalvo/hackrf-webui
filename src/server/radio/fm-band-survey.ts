@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { FmObservation, FmScan, FmScanProgress, FmSite } from "@/lib/fm-survey";
+import { FM_HISTORY_MIN_SNR_DB, type FmObservation, type FmScan, type FmScanProgress, type FmSite } from "@/lib/fm-survey";
 import { estimateFmQuality, FM_SCAN_CENTERS, fmCandidates, hasCenteredFmSignal } from "@/lib/reception-quality";
 import type { SpectrumFrame, StreamSessionSnapshot } from "@/lib/types";
 import { hackrfService } from "@/server/hackrf";
@@ -25,7 +25,7 @@ export class FmEvidence {
     if (recent.some((f) => f.wfmOffsetHz !== undefined && Math.abs(f.wfmOffsetHz) >= CENTER_TOLERANCE_HZ)) return null;
     const levels = this.frames.map((f) => estimateFmQuality(f, null, freqHz, now)?.snrDb)
       .filter((level): level is number => level != null).sort((a, b) => a - b);
-    if (levels.length < 2 || levels[Math.floor(levels.length / 2)] < 8) return null;
+    if (levels.length < 2 || levels[Math.floor(levels.length / 2)] < FM_HISTORY_MIN_SNR_DB) return null;
     const snrDb = Math.round(levels[Math.floor(levels.length / 2)] * 10) / 10;
     // The live decoder retains groups longer than our measurement window.
     // Legacy frames can describe a signal, but cannot tie a PI to it.

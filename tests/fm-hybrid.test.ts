@@ -54,6 +54,21 @@ test("a transient dial selection keeps its own name and links local evidence eve
   assert.equal(hybrid.fmDetailRow(station("elsewhere", "Other", "foreign"), site, scope, [record]).reception, null);
 });
 
+test("marks the entries that reception at this site can link to", async () => {
+  const { buildFmHybridRows, fmDetailRow } = await api();
+  const foreign = station("other-city", "Denmark relay", "different-city");
+  const unknown = { ...record, freqHz: 107_900_000 };
+  const model = buildFmHybridRows({ site, scope, catalog: [preset, foreign], knownStations: [preset, foreign], records: [unknown],
+    favorites: [favorite(104_000_000, "Elsewhere")], showDiscoveries: true });
+  const row = (id: string) => [...model.rows, ...model.favoriteRows].find(({ station }) => station.id === id)!;
+  assert.deepEqual([row(preset.id).reception, row(preset.id).inSite], [null, true]);
+  assert.equal(row(foreign.id).inSite, false);
+  assert.equal(row(`discovered:${site.key}:${unknown.freqHz}`).inSite, true);
+  assert.equal(row("favorite:104000000").inSite, false);
+  assert.equal(fmDetailRow(station("dial:88000000", "FM 88.00", "manual"), site, scope, []).inSite, true);
+  assert.equal(fmDetailRow(foreign, site, scope, [record]).inSite, false);
+});
+
 test("map areas show local reception and do not let an unrelated catalog city hide a discovery", async () => {
   const { buildFmHybridRows, filterFmHybridRows } = await api();
   const grid = { key: "grid:43.32,-3.01", label: "Area 43.32,-3.01" };

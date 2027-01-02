@@ -19,6 +19,8 @@ export type FmHybridRow = {
   origin: FmHybridOrigin;
   reception: FmReceptionRecord | null;
   favorite: boolean;
+  /** Reception at this site links to this entry, even when none is saved yet. */
+  inSite: boolean;
 };
 type FmHybridModel = { rows: FmHybridRow[]; favoriteRows: FmHybridRow[] };
 type Scope = Pick<AppLocationCatalogScope, "cityId" | "cityName" | "countryId">;
@@ -55,9 +57,9 @@ function frequencyRow(freqHz: number, id: string, name: string, description: str
 // A dial frequency has no transmitter location. Its selected detail can be
 // outside the filtered list, but still has observations at the receiver site.
 export function fmDetailRow(station: FmStation, site: FmSite, scope: Scope, records: FmReceptionRecord[]): FmHybridRow {
-  const reception = belongsToSite(station, site, scope)
-    ? records.find((item) => item.freqHz === fmStationHz(station)) ?? null : null;
-  return { station, origin: originOf(station), reception, favorite: false };
+  const inSite = belongsToSite(station, site, scope);
+  const reception = inSite ? records.find((item) => item.freqHz === fmStationHz(station)) ?? null : null;
+  return { station, origin: originOf(station), reception, favorite: false, inSite };
 }
 
 export function buildFmHybridRows({ site, scope, catalog, knownStations, records, favorites, showDiscoveries }: {
@@ -84,8 +86,9 @@ export function buildFmHybridRows({ site, scope, catalog, knownStations, records
 
   function project(station: FmStation): FmHybridRow {
     const freqHz = fmStationHz(station);
-    return { station, origin: originOf(station), favorite: saved.has(freqHz),
-      reception: belongsToSite(station, site, scope) ? byHz.get(freqHz) ?? null : null };
+    const inSite = belongsToSite(station, site, scope);
+    return { station, origin: originOf(station), favorite: saved.has(freqHz), inSite,
+      reception: inSite ? byHz.get(freqHz) ?? null : null };
   }
 
   const rows = catalog.map(project);
@@ -94,7 +97,7 @@ export function buildFmHybridRows({ site, scope, catalog, knownStations, records
       if (knownHz.has(freqHz)) continue;
       const station = frequencyRow(freqHz, `discovered:${site.key}:${freqHz}`, `FM ${freqHz / 1e6}`,
         "Observed frequency without a local catalog entry or preset.", site.label);
-      rows.push({ station, origin: "discovered", reception, favorite: saved.has(freqHz) });
+      rows.push({ station, origin: "discovered", reception, favorite: saved.has(freqHz), inSite: true });
     }
   }
 
@@ -107,7 +110,7 @@ export function buildFmHybridRows({ site, scope, catalog, knownStations, records
     const known = knownById.get(sourceId);
     if (known && fmStationHz(known) === freqHz) return project(known);
     return { station: frequencyRow(freqHz, `favorite:${freqHz}`, label, "Saved frequency from the station library.", "Station library"),
-      origin: "favorite", favorite: true, reception: null };
+      origin: "favorite", favorite: true, reception: null, inSite: false };
   });
 
   const byFrequency = (left: FmHybridRow, right: FmHybridRow) => left.station.freqMhz - right.station.freqMhz;

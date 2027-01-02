@@ -1,5 +1,7 @@
 // Local FM evidence. A survey result is a measurement, not a catalog station.
 export type FmSite = { key: string; label: string };
+/** Median estimated SNR a centered signal needs before it is saved. */
+export const FM_HISTORY_MIN_SNR_DB = 8;
 export type FmObservation = {
   freqHz: number;
   at: number; // Unix milliseconds

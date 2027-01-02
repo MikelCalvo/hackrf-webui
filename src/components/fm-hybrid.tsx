@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { CLS_INPUT } from "@/components/module-ui";
 import { FM_HYBRID_FILTERS, possibleFmMismatch, type FmHybridFilter, type FmHybridRow } from "@/lib/fm-hybrid";
 import type { FmRds } from "@/lib/fm-rds";
-import type { FmIdentity, FmSite } from "@/lib/fm-survey";
+import { FM_HISTORY_MIN_SNR_DB, type FmIdentity, type FmSite } from "@/lib/fm-survey";
 import "./fm-hybrid.css";
 
 export function FmHybridFilterSelect({ value, onChange, site, unavailable }: {
@@ -58,13 +58,15 @@ function HistoricalIdentity({ identity }: { identity: FmIdentity }) {
   </div>;
 }
 
-export function FmHybridDetails({ row, site, simulated, unavailable, current, currentSnr }: {
+export function FmHybridDetails({ row, site, simulated, unavailable, live, current, currentSnr }: {
   row: FmHybridRow | undefined; site: FmSite; simulated: boolean; unavailable: boolean;
-  current: FmRds | null; currentSnr: number | null;
+  live: boolean; current: FmRds | null; currentSnr: number | null;
 }) {
   const reception = row?.reception;
   return <div className="fm-hybrid-detail border-b border-white/8 p-5">
-    {(current || currentSnr !== null) && <section aria-label="Current RDS">
+    {/* A weak signal loses its estimate between frames. Keep the block while
+        this station is tuned, so the rest of the panel does not jump. */}
+    {live && <section aria-label="Current RDS">
       <p className="fm-hybrid-section-title">Current reception</p>
       <dl className="fm-hybrid-fields">
         {current && <>
@@ -73,7 +75,9 @@ export function FmHybridDetails({ row, site, simulated, unavailable, current, cu
           <Field name="AF · Alternative frequencies"><AlternativeFrequencies frequencies={current.alternativeFrequenciesHz} /></Field>
           <Field name="Decoded at"><Timestamp at={current.updatedAt} /></Field>
         </>}
-        {currentSnr !== null && <Field name="Current est. SNR">{currentSnr.toFixed(1)} dB</Field>}
+        <Field name="Current est. SNR">
+          {currentSnr !== null ? `${currentSnr.toFixed(1)} dB` : <span title="Not enough signal to estimate">—</span>}
+        </Field>
       </dl>
     </section>}
     <section aria-label="Reception history">
@@ -91,7 +95,10 @@ export function FmHybridDetails({ row, site, simulated, unavailable, current, cu
           <Field name="Best est. SNR">{reception.bestSnrDb !== null ? `${reception.bestSnrDb} dB` : "Not measured"}</Field>
         </dl>
         {reception.identities.map((identity) => <HistoricalIdentity key={identity.pi} identity={identity} />)}
-      </> : !unavailable && <p>No reception history linked to this entry.</p>}
+      </> : !unavailable && (row?.inSite ? <>
+        <p>No reception saved at this frequency.</p>
+        <p>Listening or a band scan saves it only when a signal centered here holds an est. SNR of at least {FM_HISTORY_MIN_SNR_DB} dB.</p>
+      </> : <p>No reception history linked to this entry.</p>)}
     </section>
   </div>;
 }

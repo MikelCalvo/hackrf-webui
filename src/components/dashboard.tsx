@@ -1143,9 +1143,9 @@ export function Dashboard({
       ?? null;
   const selectedRow = selected ? hybridLookup.get(selected.id)
     ?? fmDetailRow(selected, site, siteScope, history.stations) : undefined;
-  const selectedLiveRds = selected && startingStationId === null ? currentFmDetailRds(selected, site, fmSession, liveRds) : null;
-  const selectedLiveSnr = selected && startingStationId === null && isCurrentFmDetailStation(selected, site, fmSession)
-    ? fmQuality?.snrDb ?? null : null;
+  const selectedIsLive = !!selected && startingStationId === null && isCurrentFmDetailStation(selected, site, fmSession);
+  const selectedLiveRds = selected && selectedIsLive ? currentFmDetailRds(selected, site, fmSession, liveRds) : null;
+  const selectedLiveSnr = selectedIsLive ? fmQuality?.snrDb ?? null : null;
 
   useEffect(() => {
     if (!isFmModule) {
@@ -2124,7 +2124,7 @@ export function Dashboard({
                 </div>
 
                 <FmHybridDetails row={selectedRow} site={site} simulated={history.simulated} unavailable={!!historyError}
-                  current={selectedLiveRds} currentSnr={selectedLiveSnr} />
+                  live={selectedIsLive} current={selectedLiveRds} currentSnr={selectedLiveSnr} />
                 <div className="space-y-5 border-b border-white/8 p-5">
                   <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--muted)]">
                     RF Controls
